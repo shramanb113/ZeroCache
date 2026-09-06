@@ -5,7 +5,7 @@ import type { Ledger } from "./ledger.ts";
 import type { ZcResult } from "./zerocache.ts";
 import { VectorIndex, chunkFile, type Chunk } from "./rag.ts";
 import { applyUnifiedDiff, DiffApplyError } from "./diffapply.ts";
-import { runNodeTests } from "./verify.ts";
+import { runNodeTests, distillFailure } from "./verify.ts";
 import {
   architectPlanBody,
   repoBriefBody,
@@ -13,6 +13,7 @@ import {
   reviewerMessagesBody,
   fixerBody,
   type Task,
+  type RepoFile,
 } from "./agents.ts";
 
 export interface LlmGateway {
@@ -178,6 +179,13 @@ export async function orchestrate(
 
   // ---- Stage 1: retrieve ------------------------------------------------
   const files = walkSources(workDir);
+  // Read-only view of the repo's other source files (everything under src/ that
+  // isn't a target file), so a coder importing from an untouched module uses the
+  // real export names instead of guessing.
+  const targetSet = new Set(task.targetFiles);
+  const repoReference: RepoFile[] = files
+    .filter((rel) => rel.startsWith("src/") && !targetSet.has(rel))
+    .map((rel) => ({ path: rel, content: readFileSync(join(workDir, rel), "utf8") }));
   const chunks: Chunk[] = [];
   for (const rel of files) {
     const text = readFileSync(join(workDir, rel), "utf8");
@@ -305,6 +313,7 @@ export async function orchestrate(
         current,
         attempt === 1 ? plan : `${plan}\n\nPREVIOUS ATTEMPT FAILED: ${lastErr}`,
         liveSnapshot,
+        repoReference,
       );
       let res;
       try {
@@ -430,7 +439,15 @@ export async function orchestrate(
       const res = await gateway.chat(
         providers.chat,
         keys.openai,
-        fixerBody(models.chat, task, rel, current, reviewText, fixSnapshot),
+        fixerBody(
+          models.chat,
+          task,
+          rel,
+          current,
+          reviewText,
+          fixSnapshot,
+          repoReference,
+        ),
         { stage: "fix" },
       );
       record(res);
@@ -458,8 +475,83 @@ export async function orchestrate(
   }
   onFrame(stages);
 
-  // ---- Stage 7: verify -------------------------------------------
-  const tests = await runNodeTests(workDir);
+  // ---- Stage 7: verify (one repair round on failure) ------------
+  let tests = await runNodeTests(workDir);
+  if (!tests.ok) {
+    // Feed a deterministic, path-normalised digest of the failure back to the
+    // coder for every target file, then re-run once. Deterministic input keeps
+    // the warm replay a byte-identical all-hit.
+    const failNote = distillFailure(tests.output, workDir);
+    const repairSnapshot = task.targetFiles.map((rel) => ({
+      path: rel,
+      content: readFileOrEmpty(workDir, rel),
+    }));
+    // Only re-generate files the failure output actually implicates, and give
+    // each one a note built from just its own failing lines. Feeding all four
+    // files the identical full digest made the four repair prompts ~identical,
+    // which a semantic cache then collapsed onto one.
+    const mentioned = (rel: string): boolean => {
+      const base = rel.split("/").pop() ?? rel;
+      return failNote.includes(rel) || failNote.includes(base);
+    };
+    const repairTargets = task.targetFiles.some(mentioned)
+      ? task.targetFiles.filter(mentioned)
+      : task.targetFiles;
+    for (const rel of repairTargets) {
+      const current = readFileOrEmpty(workDir, rel);
+      const base = rel.split("/").pop() ?? rel;
+      const ownLines = failNote
+        .split("\n")
+        .filter((l) => l.includes(rel) || l.includes(base))
+        .join("\n");
+      const note =
+        `${rel} is failing the test run. Rewrite ${rel} so \`node --test\` passes.\n` +
+        (ownLines
+          ? `Failures naming ${rel}:\n${ownLines}\n`
+          : `It is implicated by the run below.\n`) +
+        `\nFull test output (paths trimmed), for context:\n${failNote}`;
+      let res;
+      try {
+        res = await gateway.chat(
+          providers.chat,
+          keys.openai,
+          fixerBody(
+            models.chat,
+            task,
+            rel,
+            current,
+            note,
+            repairSnapshot,
+            repoReference,
+          ),
+          { stage: "repair" },
+        );
+      } catch {
+        continue;
+      }
+      record(res);
+      const diff =
+        ((res.data.choices as { message: { content: string } }[] | undefined)?.[0]
+          ?.message.content) ?? "";
+      try {
+        const next = repairImports(
+          rel,
+          applyCoderOutput(current, diff),
+          knownFiles,
+        );
+        if (next.trim().length > 0) writeFileRel(workDir, rel, next);
+      } catch {
+        /* keep the pre-repair version */
+      }
+    }
+    stages.push({
+      name: "REPAIR",
+      status: "done",
+      detail: "test failure fed back",
+    });
+    onFrame(stages);
+    tests = await runNodeTests(workDir);
+  }
   stages.push({
     name: "VERIFY",
     status: tests.ok ? "done" : "failed",

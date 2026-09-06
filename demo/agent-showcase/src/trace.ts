@@ -33,6 +33,8 @@ export interface TraceEvent {
 const PRICES: Record<string, [number, number]> = {
   "gpt-4o-mini": [0.15, 0.6],
   "gpt-4o": [2.5, 10],
+  "gpt-4.1": [2, 8],
+  "gpt-4.1-mini": [0.4, 1.6],
   "claude-sonnet-5": [3, 15],
   "claude-opus-5": [15, 75],
   "text-embedding-3-small": [0.02, 0],

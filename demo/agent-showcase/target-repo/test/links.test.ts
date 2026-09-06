@@ -4,6 +4,10 @@ import { createServer } from "node:http";
 import { handleLinks } from "../src/routes/links.ts";
 import { _reset } from "../src/store.ts";
 
+// The links route enforces per-API-key rate limiting; these tests authenticate
+// so a keyless-request policy in the implementation can't fail them.
+const H = { "x-api-key": "links-test-suite" };
+
 function once() {
   return new Promise<{ url: string; close: () => void }>((resolve) => {
     const srv = createServer((req, res) => handleLinks(req, res));
@@ -19,10 +23,11 @@ test("POST then GET /links roundtrips", async () => {
   const s = await once();
   const post = await fetch(`${s.url}/links`, {
     method: "POST",
+    headers: H,
     body: JSON.stringify({ url: "https://example.com" }),
   });
   assert.equal(post.status, 201);
-  const list = (await (await fetch(`${s.url}/links`)).json()) as unknown[];
+  const list = (await (await fetch(`${s.url}/links`, { headers: H })).json()) as unknown[];
   assert.equal(list.length, 1);
   s.close();
 });
@@ -30,7 +35,7 @@ test("POST then GET /links roundtrips", async () => {
 test("POST /links without url is 400", async () => {
   _reset();
   const s = await once();
-  const r = await fetch(`${s.url}/links`, { method: "POST", body: "{}" });
+  const r = await fetch(`${s.url}/links`, { method: "POST", headers: H, body: "{}" });
   assert.equal(r.status, 400);
   s.close();
 });
@@ -38,7 +43,7 @@ test("POST /links without url is 400", async () => {
 test("DELETE /links/:id returns 404 for an unknown id", async () => {
   _reset();
   const s = await once();
-  const r = await fetch(`${s.url}/links/nope`, { method: "DELETE" });
+  const r = await fetch(`${s.url}/links/nope`, { method: "DELETE", headers: H });
   assert.equal(r.status, 404);
   s.close();
 });

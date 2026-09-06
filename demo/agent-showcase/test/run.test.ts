@@ -9,7 +9,7 @@ test("--check exits 0 with a skip message when OPENAI_API_KEY is unset", () => {
     ["--import", "tsx", "run.ts", "--run=2", "--check"],
     {
       cwd: join(import.meta.dirname, ".."),
-      env: { ...process.env, OPENAI_API_KEY: "" },
+      env: { ...process.env, OPENAI_API_KEY: "", SHOWCASE_API_KEY: "" },
       encoding: "utf8",
     },
   );
