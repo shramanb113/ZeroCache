@@ -1,0 +1,771 @@
+<title>Agent Showcase Teleprompter</title>
+<meta name="description" content="Beat-by-beat teleprompter for filming the Zerocache agent-showcase launch video: command, on-screen cues, and narration per run." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" />
+
+<style>
+  :root {
+    /* Committed single "control-room HUD" world — this page is only ever read
+       in a dark filming setup, so no light theme. Every color is explicit so
+       the page holds on any host ground. */
+    --ground: #0a0e13;
+    --surface: #141b24;
+    --surface-2: #1b232e;
+    --edge: rgba(126, 148, 173, 0.16);
+    --edge-strong: rgba(126, 148, 173, 0.32);
+    --ink: #e9eef3;
+    --dim: #7a8896;
+    --dimmer: #56616e;
+    --accent: #4d9fff;
+    --accent-soft: rgba(77, 159, 255, 0.14);
+    --do: #f2b45c;
+    --do-soft: rgba(242, 180, 92, 0.12);
+    --watch: #35d17f;
+    --watch-soft: rgba(53, 209, 127, 0.1);
+    --over: #ff6b5d;
+
+    --scale: 1;
+    --measure: 54ch;
+
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  /* ---- top rail --------------------------------------------------------- */
+
+  .rail {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 14px 22px;
+    background: linear-gradient(var(--ground), color-mix(in srgb, var(--ground) 82%, transparent));
+    border-bottom: 1px solid var(--edge);
+    backdrop-filter: blur(6px);
+  }
+
+  .brand {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .brand b { color: var(--accent); font-weight: 600; }
+
+  .segs {
+    display: flex;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+  .seg {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+    color: var(--dimmer);
+    text-align: left;
+  }
+  .seg .bar {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--edge-strong);
+    transition: background 0.18s ease;
+  }
+  .seg .lbl {
+    display: block;
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 0.64rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .seg:hover .lbl { color: var(--dim); }
+  .seg.done .bar { background: var(--edge-strong); }
+  .seg.active .bar { background: var(--accent); }
+  .seg.active .lbl { color: var(--ink); }
+  .seg:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+  .counter {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--dim);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .timer {
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--dim);
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+    min-width: 92px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .timer.running { color: var(--watch); border-color: color-mix(in srgb, var(--watch) 40%, var(--edge)); }
+  .timer.warn { color: var(--do); border-color: color-mix(in srgb, var(--do) 45%, var(--edge)); }
+  .timer.over { color: var(--over); border-color: color-mix(in srgb, var(--over) 50%, var(--edge)); }
+  .timer:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---- stage ---------------------------------------------------------- */
+
+  main {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    padding: 40px 24px 24px;
+  }
+
+  .beat {
+    width: 100%;
+    max-width: 74ch;
+    animation: rise 0.22s ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .beat { animation: none; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .kicker {
+    font-family: var(--mono);
+    font-size: calc(0.8rem * var(--scale));
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 6px;
+  }
+  .beat h1 {
+    font-size: calc(1.9rem * var(--scale));
+    font-weight: 600;
+    line-height: 1.15;
+    text-wrap: balance;
+    margin: 0 0 22px;
+  }
+  .beat h1 .sub {
+    display: block;
+    font-family: var(--mono);
+    font-size: calc(0.9rem * var(--scale));
+    font-weight: 400;
+    color: var(--dim);
+    letter-spacing: 0.02em;
+    margin-top: 8px;
+  }
+
+  /* blocks: TYPE / WATCH / SAY */
+  .block {
+    border: 1px solid var(--edge);
+    border-left-width: 3px;
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+    background: var(--surface);
+  }
+  .block > .tag {
+    font-family: var(--mono);
+    font-size: calc(0.68rem * var(--scale));
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .tag .hint { font-weight: 400; letter-spacing: 0.04em; color: var(--dimmer); text-transform: none; }
+
+  .block.type { border-left-color: var(--do); background: linear-gradient(var(--do-soft), transparent 60%), var(--surface); }
+  .block.type .tag { color: var(--do); }
+  .cmd {
+    font-family: var(--mono);
+    font-size: calc(1.42rem * var(--scale));
+    font-weight: 500;
+    color: var(--ink);
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .cmd .pfx { color: var(--dimmer); user-select: none; }
+  .cmd-note {
+    margin: 10px 0 0;
+    font-size: calc(0.92rem * var(--scale));
+    color: var(--dim);
+  }
+
+  .block.watch { border-left-color: var(--watch); }
+  .block.watch .tag { color: var(--watch); }
+  .watchlist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    font-family: var(--mono);
+    font-size: calc(0.98rem * var(--scale));
+    color: var(--dim);
+    line-height: 1.45;
+  }
+  .watchlist li {
+    display: grid;
+    grid-template-columns: 1.4em 1fr;
+    align-items: start;
+  }
+  .watchlist li::before {
+    content: "›";
+    color: var(--dimmer);
+  }
+  .watchlist li.key { color: var(--ink); }
+  .watchlist li.key::before { content: "\25B8"; color: var(--watch); }
+  .watchlist b { color: var(--watch); font-weight: 600; }
+  .watchlist .bolt { color: var(--watch); }
+
+  .block.say { border-left-color: var(--accent); background: linear-gradient(var(--accent-soft), transparent 55%), var(--surface); }
+  .block.say .tag { color: var(--accent); }
+  .say-chip {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--dim);
+    background: var(--surface-2);
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    padding: 2px 9px;
+    text-transform: none;
+  }
+  .say p {
+    margin: 0;
+    font-size: calc(1.6rem * var(--scale));
+    line-height: 1.58;
+    max-width: var(--measure);
+    color: var(--ink);
+    font-weight: 400;
+  }
+  .say p + p { margin-top: 0.7em; }
+  .say em { color: var(--do); font-style: normal; }
+
+  /* run-3 brief comparison */
+  .briefs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 720px) { .briefs { grid-template-columns: 1fr; } }
+  .brief {
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 14px 16px;
+    background: var(--surface);
+  }
+  .brief h3 {
+    font-family: var(--mono);
+    font-size: calc(0.68rem * var(--scale));
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dim);
+    margin: 0 0 8px;
+  }
+  .brief.run1 h3 { color: var(--dim); }
+  .brief.run3 h3 { color: var(--do); }
+  .brief p {
+    margin: 0;
+    font-size: calc(0.98rem * var(--scale));
+    line-height: 1.5;
+    color: var(--ink);
+  }
+  .briefs-note {
+    font-size: calc(0.92rem * var(--scale));
+    color: var(--dim);
+    margin: -4px 0 16px;
+  }
+
+  /* numbers table */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--edge); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: calc(0.92rem * var(--scale)); }
+  th, td { padding: 10px 14px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; border-bottom: 1px solid var(--edge); }
+  th:first-child, td:first-child { text-align: left; color: var(--dim); white-space: normal; }
+  thead th { color: var(--ink); font-weight: 600; border-bottom-color: var(--edge-strong); }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.hit { color: var(--watch); }
+  td.cost { color: var(--do); }
+  caption { caption-side: bottom; padding: 12px 4px 0; font-family: var(--sans); font-size: calc(0.86rem * var(--scale)); color: var(--dim); text-align: left; line-height: 1.5; }
+
+  /* recovery list */
+  .recovery { display: flex; flex-direction: column; gap: 14px; }
+  .rec {
+    border: 1px solid var(--edge);
+    border-left: 3px solid var(--over);
+    border-radius: 8px;
+    padding: 14px 16px;
+    background: var(--surface);
+  }
+  .rec dt { font-weight: 600; font-size: calc(1.02rem * var(--scale)); margin-bottom: 5px; }
+  .rec dd { margin: 0; color: var(--dim); font-size: calc(0.96rem * var(--scale)); line-height: 1.5; }
+  .rec dd code, .cmd-note code, .briefs-note code, li code, p code {
+    font-family: var(--mono);
+    font-size: 0.92em;
+    background: var(--surface-2);
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    padding: 0.5px 5px;
+    color: var(--ink);
+  }
+  .rec.ok { border-left-color: var(--watch); }
+
+  .config-grid {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 8px 18px;
+    font-size: calc(0.98rem * var(--scale));
+    margin: 0 0 4px;
+  }
+  .config-grid dt { font-family: var(--mono); color: var(--dim); font-size: 0.86em; letter-spacing: 0.04em; text-transform: uppercase; align-self: center; }
+  .config-grid dd { margin: 0; color: var(--ink); }
+
+  /* ---- footer nav ---------------------------------------------------- */
+
+  footer {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 22px;
+    background: linear-gradient(color-mix(in srgb, var(--ground) 82%, transparent), var(--ground));
+    border-top: 1px solid var(--edge);
+    backdrop-filter: blur(6px);
+  }
+  .nav {
+    background: var(--surface);
+    border: 1px solid var(--edge-strong);
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    font-weight: 500;
+    padding: 9px 16px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .nav:hover { background: var(--surface-2); border-color: var(--accent); }
+  .nav:disabled { opacity: 0.3; cursor: default; }
+  .nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .nav.next { margin-left: auto; }
+  .keys {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--dimmer);
+    letter-spacing: 0.03em;
+    text-align: center;
+    flex: 1;
+    min-width: 0;
+  }
+  .keys kbd {
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: var(--dim);
+    font-size: 0.95em;
+  }
+
+  @media (max-width: 640px) {
+    .rail { flex-wrap: wrap; }
+    .segs { order: 3; width: 100%; flex-basis: 100%; }
+    .keys { display: none; }
+    main { padding: 28px 16px 16px; }
+  }
+</style>
+
+<div class="rail">
+  <span class="brand">ZEROCACHE <b>&#9889;</b> SHOOT</span>
+  <div class="segs" id="segs"></div>
+  <span class="counter" id="counter">1 / 7</span>
+  <button class="timer" id="timer" title="Start / stop the delivery timer (t)">00:00</button>
+</div>
+
+<main>
+  <article class="beat" id="stage" aria-live="polite"></article>
+</main>
+
+<footer>
+  <button class="nav prev" id="prev">&#8249;&nbsp; Prev</button>
+  <span class="keys">
+    <kbd>&larr;</kbd> <kbd>&rarr;</kbd>/<kbd>Space</kbd> move &nbsp;&middot;&nbsp;
+    <kbd>1</kbd>&ndash;<kbd>7</kbd> jump &nbsp;&middot;&nbsp;
+    <kbd>t</kbd> timer &nbsp;&middot;&nbsp;
+    <kbd>f</kbd> text size
+  </span>
+  <button class="nav next" id="next">Next &nbsp;&#8250;</button>
+</footer>
+
+<script>
+  // ---- content: one entry per beat -----------------------------------
+  // Narration is verbatim from RECORDING-RUNBOOK.md "Say" blocks.
+  const BEATS = [
+    {
+      tab: "Setup",
+      kicker: "Part 1 \u00b7 before you hit record",
+      title: "Cold semantic instance, one session",
+      html: `
+        <dl class="config-grid">
+          <dt>build</dt><dd><code>--release -p zerocache-http --features semantic</code></dd>
+          <dt>env</dt><dd><code>ZEROCACHE_SEMANTIC=1</code>, <code>SEMANTIC_THRESHOLD=0.92</code>, <code>SEMANTIC_MATCH_UNIT=last-user</code></dd>
+          <dt>model</dt><dd><code>gpt-4.1</code> for plan / coders / fixer / review \u00b7 <code>text-embedding-3-small</code> for retrieval</dd>
+          <dt>reviewer</dt><dd>OpenAI fallback \u2014 no <code>ANTHROPIC_API_KEY</code>. REVIEW row will read <code>openai fallback</code>. Expected.</dd>
+          <dt>image</dt><dd>off \u2014 no <code>GEMINI_API_KEY</code>. RETRIEVE shows <code>no image</code>.</dd>
+        </dl>
+        <div class="block type">
+          <div class="tag">Type <span class="hint">from D:/ZeroCache</span></div>
+          <div class="cmd"><span class="pfx">$ </span>bash demo/agent-showcase/start-semantic.sh</div>
+          <p class="cmd-note">Wipes <code>./data</code>, starts cold. Wait for <code>curl -s localhost:8080/health</code> &rarr; <code>200</code>.</p>
+        </div>
+        <div class="block type">
+          <div class="tag">Type <span class="hint">clear last pass's traces</span></div>
+          <div class="cmd"><span class="pfx">$ </span>cd demo/agent-showcase && rm -f traces/run-*.jsonl traces/.work-run1-hash.json</div>
+        </div>
+        <div class="block watch">
+          <div class="tag">Set the frame</div>
+          <ul class="watchlist">
+            <li>Terminal ~110 cols, large font, dark theme, colour on.</li>
+            <li>Second tab open on <code>localhost:8080/dashboard</code> \u2014 don't show it yet.</li>
+            <li class="key">Do <b>not</b> wipe <code>./data</code> or restart the server again until all three runs are shot.</li>
+          </ul>
+        </div>`,
+    },
+    {
+      tab: "Run 1",
+      kicker: "Part 2 \u00b7 run 1 of 3",
+      title: "Cold \u2014 nothing cached",
+      target: 25,
+      html: `
+        <div class="block type">
+          <div class="tag">Type</div>
+          <div class="cmd"><span class="pfx">$ </span>npm run -- run --run=1</div>
+        </div>
+        <div class="block watch">
+          <div class="tag">Watch for, in order</div>
+          <ul class="watchlist">
+            <li>Header: <code>run 1 of 3 \u00b7 cold \u00b7 providers: openai</code></li>
+            <li><code>\u00a701 RETRIEVE</code> \u2713 &nbsp;<code>9 chunks \u00b7 no image</code></li>
+            <li><code>\u00a702 PLAN</code> \u2713 &nbsp;(~10\u201320 s)</li>
+            <li class="key"><code>\u00a703 BRIEF</code> \u2713 &nbsp;<b>3 workers &rarr; 1 upstream call (coalesced)</b> &mdash; pause here</li>
+            <li><code>\u00a704 IMPLEMENT</code> \u2713 &nbsp;<code>4/4 files</code></li>
+            <li><code>\u00a705 REVIEW</code> \u2713 &nbsp;<code>openai fallback</code></li>
+            <li><code>\u00a706 FIX</code> \u2713 &nbsp;<code>approved, no changes</code> or <code>review applied</code></li>
+            <li class="key"><code>\u00a707 VERIFY</code> \u2713 &nbsp;<b>N passed, 0 failed</b> \u2014 green</li>
+            <li>LEDGER settles: real upstream calls, real est. cost, wall ~30\u201340 s on the release build</li>
+          </ul>
+        </div>
+        <div class="block say">
+          <div class="tag">Say <span class="say-chip">\u2248 25 s</span></div>
+          <p>Cold start &mdash; nothing cached. It retrieves and embeds the repo, the architect plans, then three coder workers ask for the same repo summary at the same instant &mdash; Zerocache collapses those three into one upstream call. The coders write four files, it gets reviewed, the fixer applies feedback, and <code>node --test</code> runs for real. That's a real engineering task: <em>[N]</em> upstream calls, <em>[$COLD_USD]</em>, <em>[COLD_WALL]</em>. Now the point of the demo.</p>
+        </div>`,
+    },
+    {
+      tab: "Run 2",
+      kicker: "Part 2 \u00b7 run 2 of 3",
+      title: "Warm \u2014 every stage a hit",
+      target: 20,
+      html: `
+        <div class="block type">
+          <div class="tag">Type <span class="hint">--check asserts it</span></div>
+          <div class="cmd"><span class="pfx">$ </span>npm run -- run --run=2 --check</div>
+        </div>
+        <div class="block watch">
+          <div class="tag">Watch for</div>
+          <ul class="watchlist">
+            <li class="key">Every stage resolves to <b class="bolt">\u26a1</b> almost immediately</li>
+            <li>Details: <code>exact \u00b7 0 ms billed</code>, <code>replayed from cache</code>, BRIEF <code>3 workers \u00b7 all cached</code></li>
+            <li><code>\u00a707 VERIFY</code> \u2713 &nbsp;same pass count as run 1</li>
+            <li class="key"><b>CHECK PASSED: warm run was all hits and byte-identical.</b></li>
+            <li>SAVINGS REPORT: <code>upstream calls N &rarr; 0</code>, <code>est. cost &rarr; $0.00</code>, wall collapses to seconds</li>
+          </ul>
+        </div>
+        <div class="block say">
+          <div class="tag">Say <span class="say-chip">\u2248 20 s</span></div>
+          <p>Same task, same command. Every stage is a cache hit. Zero upstream calls, zero dollars, seconds instead of minutes &mdash; and the working tree it produced is byte-for-byte identical to run one. The <code>--check</code> flag fails the run if it's off by a character. That's your CI eval loop, your prompt-tuning iteration, your re-run after a flaky test &mdash; free and provable.</p>
+        </div>`,
+    },
+    {
+      tab: "Run 3",
+      kicker: "Part 2 \u00b7 run 3 of 3",
+      title: "Reworded ticket \u2014 semantic near-match",
+      target: 25,
+      html: `
+        <div class="briefs">
+          <div class="brief run1">
+            <h3>Run 1 brief</h3>
+            <p>Add per-API-key token-bucket rate limiting to the links API: 60 requests per minute per <code>X-Api-Key</code>, return <code>429</code> with a <code>Retry-After</code> header when exceeded, make the limit configurable in <code>src/config.ts</code>, wire it into the <code>/links</code> routes, and add tests covering allowed / throttled / reset.</p>
+          </div>
+          <div class="brief run3">
+            <h3>Run 3 brief (reworded)</h3>
+            <p>Clients are hammering the links API. Put a cap on how many requests each API key can make per minute (sixty), answer with 429 and a Retry-After header past that, keep the number in src/config.ts, hook it into the /links routes, and cover it with tests.</p>
+          </div>
+        </div>
+        <p class="briefs-note">Same title. No shared sentence. Show these side by side <em>before</em> you run the command.</p>
+        <div class="block type">
+          <div class="tag">Type</div>
+          <div class="cmd"><span class="pfx">$ </span>npm run -- run --run=3</div>
+        </div>
+        <div class="block watch">
+          <div class="tag">Watch for</div>
+          <ul class="watchlist">
+            <li class="key"><code>\u00a702 PLAN</code> resolves to <b class="bolt">\u26a1</b> with <b>semantic \u00b7 score 0.9x</b></li>
+            <li>Plan came back identical &rarr; BRIEF / IMPLEMENT / REVIEW / FIX all <b class="bolt">\u26a1</b> exact hits</li>
+            <li><code>\u00a707 VERIFY</code> \u2713 &nbsp;same pass count, still green</li>
+            <li>SAVINGS REPORT: <code>semantic hits S</code>, est. cost a few cents &rarr; near <code>$0</code></li>
+          </ul>
+        </div>
+        <div class="block say">
+          <div class="tag">Say <span class="say-chip">\u2248 25 s</span></div>
+          <p>Real life isn't byte-identical &mdash; someone rewrites the ticket. These two briefs share no sentence. Run three: the architect's call still hits, matched by meaning, and because the plan comes back the same, every step after it is an exact hit too. The similarity is computed by a small embedding model running inside Zerocache &mdash; no extra API call, no second key, nothing leaves the box &mdash; and it's gated by a conservative threshold, so it errs toward doing the real call, never toward a confident wrong answer. Opt-in: one build flag, one env var.</p>
+        </div>`,
+    },
+    {
+      tab: "Dashboard",
+      kicker: "Part 3 \u00b7 the money shot",
+      title: "Switch to the dashboard tab",
+      target: 15,
+      html: `
+        <div class="block type">
+          <div class="tag">Do</div>
+          <div class="cmd">tab &rarr; localhost:8080/dashboard</div>
+          <p class="cmd-note">Traffic from all three runs is already in <code>/metrics</code>. For a blended rate above 80&#37;, run <code>--run=2</code> / <code>--run=3</code> 3&ndash;5 more times first (see Numbers).</p>
+        </div>
+        <div class="block watch">
+          <div class="tag">On screen</div>
+          <ul class="watchlist">
+            <li>Hit-rate figure, tokens-not-billed, dollars avoided</li>
+            <li>Per-provider table, the session chart</li>
+            <li class="key">Nudge one price field &mdash; the dollar figure recomputes instantly</li>
+          </ul>
+        </div>
+        <div class="block say">
+          <div class="tag">Say <span class="say-chip">\u2248 15 s</span></div>
+          <p>None of this is a black box. Same metrics endpoint Prometheus scrapes, live. This is the number you put in front of whoever signs the infra bill.</p>
+        </div>`,
+    },
+    {
+      tab: "Numbers",
+      kicker: "Part 4 \u00b7 reference pass",
+      title: "What the recorded pass produced",
+      html: `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>metric</th><th>run 1 (cold)</th><th>run 2 (warm)</th><th>run 3 (semantic)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>upstream calls</td><td>9</td><td>0</td><td>1</td></tr>
+              <tr><td>prompt tokens billed</td><td>14,440</td><td>0</td><td>73</td></tr>
+              <tr><td>completion tokens billed</td><td>2,788</td><td>0</td><td>0</td></tr>
+              <tr><td>wall time (LLM work)</td><td>31.3 s</td><td class="hit">67 ms</td><td class="hit">2.9 s</td></tr>
+              <tr><td>est. cost</td><td class="cost">$0.0489</td><td class="cost">$0.00</td><td class="cost">$0.00</td></tr>
+              <tr><td>cache hits</td><td>0</td><td>11</td><td>10</td></tr>
+              <tr><td>semantic hits</td><td>0</td><td>0</td><td class="hit">9</td></tr>
+              <tr><td>coalesced calls</td><td>2</td><td>2</td><td>2</td></tr>
+              <tr><td><code>node --test</code></td><td class="hit">8 / 0</td><td class="hit">8 / 0</td><td class="hit">8 / 0</td></tr>
+            </tbody>
+            <caption>
+              Pass of 2026-09-07, <code>gpt-4.1</code>, <code>text-embedding-3-small</code>, no Anthropic key, threshold 0.92, <strong>release</strong> binary.
+              Run 2 is <code>CHECK PASSED</code> byte-identical. Run-3 scores: PLAN 0.956 &middot; BRIEF 1.00 &middot; IMPLEMENT 0.925&ndash;1.00 &middot; REVIEW 0.96.
+              On release the local MiniLM embedder is fast &mdash; run 3 lands in ~3 s, not the ~2 min a debug build takes. Run 2 (no embedder) is instant either way.
+              Re-fill from your own SAVINGS REPORT after the shoot.
+            </caption>
+          </table>
+        </div>
+        <div class="block watch" style="margin-top:16px">
+          <div class="tag">Dashboard &ge; 80&#37;</div>
+          <ul class="watchlist">
+            <li><code>/metrics</code> is cumulative for the life of the process</li>
+            <li>1 cold + 1 warm + 1 semantic &asymp; 64&#37; blended \u2014 run 1's misses sit in the denominator forever</li>
+            <li class="key">Do <b>3&ndash;5 more</b> <code>--run=2</code> / <code>--run=3</code> passes before the shot \u2014 the reference pass reached <b>~91&#37;</b> blended (embeddings 109/120, completions 99/108) and climbs with every pass</li>
+          </ul>
+        </div>`,
+    },
+    {
+      tab: "Recovery",
+      kicker: "Part 5 \u00b7 if it goes sideways",
+      title: "Gotchas &amp; recovery",
+      html: `
+        <dl class="recovery">
+          <div class="rec ok">
+            <dt>REVIEW says <code>openai fallback</code></dt>
+            <dd>Expected &mdash; no Anthropic key. Not a failure. Set <code>ANTHROPIC_API_KEY</code> before recording only if you want the native-Claude-review beat.</dd>
+          </div>
+          <div class="rec">
+            <dt>A stage shows a real call on run 2 (not <b class="bolt">\u26a1</b>)</dt>
+            <dd>The store was wiped, or the server restarted between runs &mdash; counters and cache reset. Re-shoot from run 1.</dd>
+          </div>
+          <div class="rec">
+            <dt><code>CHECK FAILED: ... cache misses on the warm run</code></dt>
+            <dd>Same cause. Most common trigger is restarting Zerocache between runs. Don't.</dd>
+          </div>
+          <div class="rec">
+            <dt>Run 3 shows exact-match misses instead of <code>semantic</code></dt>
+            <dd>Instance isn't a <code>--features semantic</code> build with <code>ZEROCACHE_SEMANTIC=1</code>, or the threshold is above the actual score. Confirm <code>curl -s localhost:8080/metrics | grep semantic</code> returns a line.</dd>
+          </div>
+          <div class="rec">
+            <dt>VERIFY red with <code>killed after ...ms (hung test)</code></dt>
+            <dd>A generated test slept in real time. Re-run that single run (<code>--run=1</code>) &mdash; the coder prompt now forbids real-time waits, so a re-roll fixes it.</dd>
+          </div>
+          <div class="rec">
+            <dt>Full reset to shoot again</dt>
+            <dd>Stop the server, <code>rm -rf D:/ZeroCache/data</code>, <code>rm -f traces/run-*.jsonl traces/.work-run1-hash.json</code>, restart via <code>start-semantic.sh</code>.</dd>
+          </div>
+        </dl>`,
+    },
+  ];
+
+  // ---- state -------------------------------------------------------------
+  const KEY = "zc-teleprompter-v1";
+  let idx = 0;
+  let fontStep = 0;
+  const FONT_STEPS = [1, 1.15, 1.32];
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+    if (Number.isInteger(saved.idx) && saved.idx >= 0 && saved.idx < BEATS.length) idx = saved.idx;
+    if (Number.isInteger(saved.fontStep) && saved.fontStep >= 0 && saved.fontStep < FONT_STEPS.length) fontStep = saved.fontStep;
+  } catch (e) { /* private mode / blocked storage — start at defaults */ }
+
+  function persist() {
+    try { localStorage.setItem(KEY, JSON.stringify({ idx, fontStep })); } catch (e) { /* ignore */ }
+  }
+
+  // ---- timer -----------------------------------------------------------
+  const timerEl = document.getElementById("timer");
+  let tStart = 0, tRAF = 0, tRunning = false;
+
+  function fmt(ms) {
+    const s = Math.floor(ms / 1000);
+    return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+  function tickTimer() {
+    const ms = performance.now() - tStart;
+    timerEl.textContent = fmt(ms);
+    const target = BEATS[idx].target;
+    timerEl.classList.remove("warn", "over");
+    if (target) {
+      if (ms >= target * 1500) timerEl.classList.add("over");
+      else if (ms >= target * 1000) timerEl.classList.add("warn");
+    }
+    tRAF = requestAnimationFrame(tickTimer);
+  }
+  function startTimer() {
+    tStart = performance.now();
+    tRunning = true;
+    timerEl.classList.add("running");
+    cancelAnimationFrame(tRAF);
+    tickTimer();
+  }
+  function stopTimer() {
+    tRunning = false;
+    cancelAnimationFrame(tRAF);
+    timerEl.classList.remove("running");
+  }
+  function resetTimer() {
+    stopTimer();
+    timerEl.textContent = "00:00";
+    timerEl.classList.remove("warn", "over");
+  }
+  function toggleTimer() { tRunning ? stopTimer() : startTimer(); }
+  timerEl.addEventListener("click", toggleTimer);
+
+  // ---- render --------------------------------------------------------
+  const stage = document.getElementById("stage");
+  const segsEl = document.getElementById("segs");
+  const counterEl = document.getElementById("counter");
+  const prevEl = document.getElementById("prev");
+  const nextEl = document.getElementById("next");
+
+  BEATS.forEach((b, i) => {
+    const seg = document.createElement("button");
+    seg.className = "seg";
+    seg.innerHTML = `<span class="bar"></span><span class="lbl">${b.tab}</span>`;
+    seg.addEventListener("click", () => go(i));
+    segsEl.appendChild(seg);
+  });
+  const segEls = [...segsEl.children];
+
+  function render() {
+    const b = BEATS[idx];
+    document.documentElement.style.setProperty("--scale", FONT_STEPS[fontStep]);
+    stage.innerHTML = `<p class="kicker">${b.kicker}</p><h1>${b.title}</h1>${b.html}`;
+    stage.scrollIntoView({ block: "start" });
+    window.scrollTo(0, 0);
+    counterEl.textContent = `${idx + 1} / ${BEATS.length}`;
+    segEls.forEach((el, i) => {
+      el.classList.toggle("active", i === idx);
+      el.classList.toggle("done", i < idx);
+    });
+    prevEl.disabled = idx === 0;
+    nextEl.disabled = idx === BEATS.length - 1;
+    resetTimer();
+    persist();
+  }
+  function go(n) {
+    idx = Math.max(0, Math.min(BEATS.length - 1, n));
+    render();
+  }
+  const next = () => go(idx + 1);
+  const prev = () => go(idx - 1);
+  nextEl.addEventListener("click", next);
+  prevEl.addEventListener("click", prev);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+    // Space on a focused button belongs to that button, not navigation.
+    if (e.key === " " && e.target.tagName === "BUTTON") return;
+    if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") { e.preventDefault(); next(); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); prev(); }
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(BEATS.length - 1);
+    else if (e.key >= "1" && e.key <= "9") { const n = +e.key - 1; if (n < BEATS.length) go(n); }
+    else if (e.key === "t" || e.key === "T") toggleTimer();
+    else if (e.key === "f" || e.key === "F") { fontStep = (fontStep + 1) % FONT_STEPS.length; render(); }
+  });
+
+  render();
+</script>

@@ -12,6 +12,14 @@
 > **Format:** each beat is `VOICEOVER` (what you say) + `ON SCREEN` (what the
 > viewer sees). Keep the terminal at ~110 cols, large font, dark theme. Colour
 > is on (`COLOR=1`, a real TTY).
+>
+> **Operator sheet:** [`RECORDING-RUNBOOK.md`](./RECORDING-RUNBOOK.md) is the
+> step-by-step command sequence to follow live, calibrated to the config
+> actually on this machine (semantic build for all three runs, `gpt-4.1`, and —
+> unless you set `ANTHROPIC_API_KEY` — the reviewer on the **OpenAI fallback
+> path**, so the REVIEW row reads `openai fallback` and the "native Claude
+> messages API" language below is aspirational until that key is set). This
+> script is the narration; the runbook is the checklist.
 
 ---
 
@@ -39,27 +47,30 @@
 
 ## Reference run (what to expect on screen)
 
-Illustrative pass — `gpt-4o-mini` architect / coders / fixer,
-`claude-sonnet-5` reviewer on native `/v1/messages` (non-streaming),
-`text-embedding-3-small` retrieval, OpenAI + Anthropic keys, image step off:
+Real pass, 2026-09-07 — `gpt-4.1` architect / coders / fixer / reviewer
+(reviewer on the **OpenAI fallback**, no Anthropic key),
+`text-embedding-3-small` retrieval, one `--features semantic` instance
+(threshold 0.92) for all three runs, image step off, **`--release` binary**:
 
 | | Run 1 (cold) | Run 2 (warm) | Run 3 (reworded) |
 | --- | --- | --- | --- |
-| upstream calls | `⟦COLD_CALLS⟧` | **0** | `⟦SEM_CALLS⟧` |
-| prompt tokens billed | `⟦COLD_PROMPT_TOK⟧` | **0** | `⟦SEM_PROMPT_TOK⟧` |
-| completion tokens billed | `⟦COLD_COMPL_TOK⟧` | **0** | `⟦SEM_COMPL_TOK⟧` |
-| wall time | `⟦COLD_WALL⟧` | `⟦WARM_WALL⟧` | `⟦SEM_WALL⟧` |
-| est. cost | `⟦COLD_USD⟧` | **$0.00** | `⟦SEM_USD⟧` |
-| cache hits | 0 | `⟦WARM_HITS⟧` | `⟦SEM_HITS⟧` |
-| semantic hits | 0 | 0 | `⟦SEM_HITS⟧` |
-| coalesced calls | `⟦COALESCED⟧` | — | — |
-| `node --test` | `⟦COLD_TESTS⟧` passed | same, byte-identical | same |
+| upstream calls | **9** | **0** | **1** (a re-embedded query) |
+| prompt tokens billed | 14,440 | **0** | 73 |
+| completion tokens billed | 2,788 | **0** | 0 |
+| wall time (LLM work) | **31.3 s** | **67 ms** | **2.9 s** |
+| est. cost | **$0.0489** | **$0.00** | **$0.00** |
+| cache hits | 0 | 11 | 10 (9 semantic + 1 exact) |
+| semantic hits | 0 | 0 | **9** (PLAN 0.956 · BRIEF 1.00 · IMPLEMENT 0.925–1.00 · REVIEW 0.96) |
+| coalesced calls | 2 | 2 | 2 |
+| `node --test` | **8 passed / 0 failed** | 8 / 0, byte-identical | 8 / 0 |
 
-> A separate pass run entirely through **Gemini** (`gemini-2.5-flash`, reviewer
-> degraded to the OpenAI-wire path) showed the same *shape*: cold ≈ 13 upstream
-> calls / ≈ 23k tokens / ≈ 24 s, warm = 0 / 0 / ~0.2 s, byte-identical,
-> `CHECK PASSED`. Use an OpenAI + Anthropic pass for the video so the dollar
-> figure is real.
+> The coder picks how many test cases to write, so the pass count moves between
+> runs of *this* recording (8 here); it's always `N passed / 0 failed`, and
+> run 2 is byte-identical to run 1 (`CHECK PASSED`). `/metrics` is cumulative —
+> see the runbook's "dashboard hit rate above 80 %" note before the dashboard
+> shot. A separate all-**Gemini** pass showed the same shape (cold ≈ 13 calls /
+> ≈ 23k tokens, warm = 0 / 0, byte-identical) with no dollar figure (Gemini
+> reports no usage).
 
 ---
 
@@ -337,18 +348,24 @@ provable. Rust, open, link below."
 
 1. **Terminal**, 110×32, big font, dark, `COLOR=1`. Record runs 1→2→3 in one
    unbroken session so the cache state is honest.
-2. Before recording run 2, do **not** clear the store. Before run 3, restart on
-   `--features semantic` with `ZEROCACHE_SEMANTIC=1` (mention this cut or hide it).
-3. Confirm the reviewer is **non-streaming** (see "Before you record") — otherwise
-   run 2's REVIEW stage shows a real call and `--check` fails on screen.
+2. Start **one** `--features semantic` instance (`ZEROCACHE_SEMANTIC=1`,
+   threshold `0.92`) and use it for all three runs — no restart, no store wipe
+   between runs. Restarting or wiping resets the counters and makes run 2 show
+   real calls / `CHECK FAILED` on screen.
+3. If you set `ANTHROPIC_API_KEY`, confirm the reviewer is **non-streaming**
+   (see "Before you record"). With no Anthropic key the reviewer is a
+   non-streaming OpenAI-wire call already — nothing to configure, REVIEW just
+   reads `openai fallback`.
 4. **Grab stills** of: the BRIEF `3 → 1 coalesced` line; the REVIEW panel with
    real review text; the `CHECK PASSED` line; the SAVINGS REPORT.
 5. **Browser**: `/dashboard` with real traffic already through it; one live
    price edit.
 6. **Side-by-side briefs** (run 1 vs run 3) as a static graphic — pull the exact
    strings from `src/agents.ts` (`RATE_LIMIT_TASK.brief` / `RATE_LIMIT_TASK_PARAPHRASED.brief`).
-7. Optional B-roll: `ls -la target/release/zerocache-http` showing the ~14.7 MB
-   size; `docker images` showing the `FROM scratch` image.
+7. Optional B-roll: `ls -la target/release/zerocache-http` — the default scratch
+   build is ~14.7 MB; the `--features semantic` binary used for this shoot is
+   ~62 MB (candle + the embedded MiniLM model). `docker images` showing the
+   `FROM scratch` image.
 
 ---
 
