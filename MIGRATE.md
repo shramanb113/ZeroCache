@@ -17,7 +17,7 @@ Only at the very end, when you're sure, does it clean up the old data. It asks y
 | `scan` | Reads your code and lists everything a model change will touch. | Works |
 | `plan` | Tells you the cost, the time, and any problems waiting for you. | Works |
 | `start` | Sets up its own separate area in your database. | Works |
-| `backfill` | Copies your data to the new model. Safe to stop and restart. | Works (library only, no command yet) |
+| `backfill` | Copies your data to the new model. Safe to stop and restart. | Works |
 | `catchup` and `watch` | Picks up anything that changed while it was copying. | Not built yet |
 | `shadow` | Compares old and new search results. | Not built yet |
 | `index` | Builds the new search index without blocking your app. | Not built yet |
@@ -34,6 +34,20 @@ If the program dies mid-copy, nothing is lost or doubled in your database, and t
 - The first run on a database is a practice run.
 - It deletes nothing unless you say so.
 - Missing data stops the switch. Search quality is only shown as advice, because a score from sample questions can be noisy.
+
+## Start and copy
+
+Both commands are a practice run until you add `--yes`. Use the same table and model flags as `plan`.
+
+```sh
+export ZEROCACHE_DATABASE_URL=postgres://user:password@host:5432/db
+export ZEROCACHE_API_KEY=your-embedding-provider-key
+
+cargo run -p zerocache-migrate -- migrate start    --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
+cargo run -p zerocache-migrate -- migrate backfill --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
+```
+
+You can stop `backfill` at any time and run it again. It skips rows that are done. Pick the provider with `--provider openai`, `gemini` or `mistral`.
 
 ## Try the plan
 

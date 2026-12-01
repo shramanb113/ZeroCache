@@ -17,6 +17,9 @@ async-trait = "0.1"
 blake3 = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+zerocache-adapters-gemini = { path = "../zerocache-adapters-gemini" }
+zerocache-adapters-mistral = { path = "../zerocache-adapters-mistral" }
+zerocache-adapters-openai = { path = "../zerocache-adapters-openai" }
 zerocache-core = { path = "../zerocache-core" }
 zerocache-ports = { path = "../zerocache-ports" }
 clap = { version = "4", features = ["derive", "env"] }

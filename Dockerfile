@@ -35,7 +35,7 @@ COPY --from=planner /build/recipe.json recipe.json
 # the chef recipe and `cook` must be able to read its manifest even though the
 # default build never compiles candle.
 COPY zerocache-semantic ./zerocache-semantic
-RUN cargo chef cook --release --target x86_64-unknown-linux-musl --recipe-path recipe.json
+RUN cargo chef cook --release --target x86_64-unknown-linux-musl --package zerocache-http --recipe-path recipe.json
 COPY . .
 # zerocache-http/src/dashboard.rs embeds dashboard/dist via include_dir!.
 # Overwrite the committed copy with the freshly-built one so the image's

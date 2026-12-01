@@ -3,7 +3,11 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use zerocache_migrate::scan::{render_markdown, scan_path};
-use zerocache_migrate::{plan, Db, MigrationSpec, PlanOptions, VectorType};
+use zerocache_migrate::{
+    backfill, describe_start, find_migration, plan, start, BackfillOpts, Db, MigrationSpec,
+    PlanOptions, VectorType,
+};
+use zerocache_ports::EmbeddingProvider;
 
 #[derive(Parser)]
 #[command(name = "zerocache", about = "ZeroCache embedding migration tools")]
@@ -42,6 +46,57 @@ enum MigrateAction {
         #[arg(long, default_value_t = 256)]
         batch_size: usize,
     },
+    /// Set up the zerocache schema and side table. A practice run unless you pass --yes.
+    Start {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Copy your data to the new model. Safe to stop and restart. A practice run unless you pass --yes.
+    Backfill {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long, value_enum, default_value = "openai")]
+        provider: ProviderName,
+        /// Use a different server for the provider, for example your own.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// The key for your embedding provider.
+        #[arg(long, env = "ZEROCACHE_API_KEY", hide_env_values = true)]
+        api_key: String,
+        #[arg(long, default_value_t = 256)]
+        batch_size: usize,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ProviderName {
+    Openai,
+    Gemini,
+    Mistral,
+}
+
+impl ProviderName {
+    fn build(self, base_url: Option<String>) -> Box<dyn EmbeddingProvider> {
+        match self {
+            ProviderName::Openai => Box::new(zerocache_adapters_openai::OpenAiProvider::new(
+                base_url.unwrap_or_else(|| "https://api.openai.com".into()),
+            )),
+            ProviderName::Gemini => Box::new(zerocache_adapters_gemini::GeminiProvider::new(
+                base_url.unwrap_or_else(|| "https://generativelanguage.googleapis.com".into()),
+            )),
+            ProviderName::Mistral => Box::new(zerocache_adapters_mistral::MistralProvider::new(
+                base_url.unwrap_or_else(|| "https://api.mistral.ai".into()),
+            )),
+        }
+    }
+}
+
+fn show_progress(done: u64) {
+    eprintln!("copied {done} rows so far");
 }
 
 #[derive(Args)]
@@ -141,6 +196,75 @@ async fn main() -> ExitCode {
                     } else {
                         ExitCode::SUCCESS
                     }
+                }
+                Err(e) => fail(e),
+            }
+        }
+        MigrateAction::Start { target, yes } => {
+            let spec = target.spec();
+            if !yes {
+                print!("{}", describe_start(&spec));
+                return ExitCode::SUCCESS;
+            }
+            let db = match Db::connect(&target.database_url).await {
+                Ok(db) => db,
+                Err(e) => return fail(e),
+            };
+            match start(&db, &spec).await {
+                Ok(id) => {
+                    println!("Started migration {id}. Next: zerocache migrate backfill");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        MigrateAction::Backfill {
+            target,
+            provider,
+            base_url,
+            api_key,
+            batch_size,
+            yes,
+        } => {
+            let spec = target.spec();
+            let db = match Db::connect(&target.database_url).await {
+                Ok(db) => db,
+                Err(e) => return fail(e),
+            };
+            let id = match find_migration(&db, &spec).await {
+                Ok(Some(id)) => id,
+                Ok(None) => {
+                    return fail("no migration found for this table and model, run start first")
+                }
+                Err(e) => return fail(e),
+            };
+            if !yes {
+                let opts = PlanOptions {
+                    batch_size,
+                    ..PlanOptions::default()
+                };
+                match plan(&db, &spec, &opts).await {
+                    Ok(p) => {
+                        print!("{}", p.render());
+                        println!(
+                            "
+This is a practice run. Nothing was sent to the provider.
+Run again with --yes to start copying. It is safe to stop and run it again."
+                        );
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => return fail(e),
+                }
+            }
+            let opts = BackfillOpts {
+                batch_size,
+                progress: Some(show_progress),
+            };
+            let provider = provider.build(base_url);
+            match backfill(&db, id, provider.as_ref(), &api_key, &opts).await {
+                Ok(r) => {
+                    println!("Done. Copied {} rows.", r.rows_embedded);
+                    ExitCode::SUCCESS
                 }
                 Err(e) => fail(e),
             }

@@ -38,7 +38,10 @@ async fn twenty_interruptions_end_in_the_same_state_as_one_clean_run() {
     let t = support::pg().await;
     make_table(&t.db, "docs_clean").await;
     make_table(&t.db, "docs_crashy").await;
-    let opts = BackfillOpts { batch_size: BATCH };
+    let opts = BackfillOpts {
+        batch_size: BATCH,
+        ..Default::default()
+    };
 
     let clean_id = start(&t.db, &spec("docs_clean")).await.unwrap();
     backfill(&t.db, clean_id, &FakeProvider::default(), "k", &opts)

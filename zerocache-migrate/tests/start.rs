@@ -60,3 +60,25 @@ async fn start_rejects_unsafe_identifiers_before_touching_the_database() {
     ));
     assert!(!t.db.schema_exists("zerocache").await.unwrap());
 }
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn find_migration_is_none_before_start_and_the_id_after() {
+    let t = support::pg().await;
+    t.db.execute("create table docs (id bigint primary key, content text)")
+        .await
+        .unwrap();
+    assert_eq!(
+        zerocache_migrate::find_migration(&t.db, &spec())
+            .await
+            .unwrap(),
+        None
+    );
+    let id = start(&t.db, &spec()).await.unwrap();
+    assert_eq!(
+        zerocache_migrate::find_migration(&t.db, &spec())
+            .await
+            .unwrap(),
+        Some(id)
+    );
+}

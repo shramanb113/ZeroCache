@@ -10,11 +10,15 @@ use crate::{Db, MigrateError};
 #[derive(Clone, Debug)]
 pub struct BackfillOpts {
     pub batch_size: usize,
+    pub progress: Option<fn(u64)>,
 }
 
 impl Default for BackfillOpts {
     fn default() -> Self {
-        BackfillOpts { batch_size: 256 }
+        BackfillOpts {
+            batch_size: 256,
+            progress: None,
+        }
     }
 }
 
@@ -164,5 +168,8 @@ pub async fn backfill(
         .await?;
         tx.commit().await?;
         report.rows_embedded += page.len() as u64;
+        if let Some(f) = opts.progress {
+            f(report.rows_embedded);
+        }
     }
 }

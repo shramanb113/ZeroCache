@@ -58,6 +58,51 @@ fn id_sql_type(data_type: &str) -> Result<&'static str, MigrateError> {
     }
 }
 
+pub fn describe_start(spec: &MigrationSpec) -> String {
+    format!(
+        concat!(
+            "This is a practice run. Nothing has been changed.
+
+",
+            "Starting would create, in a separate schema called zerocache:
+",
+            "- zerocache.migrations, a small table that tracks progress
+",
+            "- zerocache.\"{}\", a table that will hold the new {}({}) vectors
+
+",
+            "It will not change {}.{} or any other table of yours.
+",
+            "Run again with --yes to do it.
+"
+        ),
+        side_table(&spec.table),
+        spec.new_type.sql(),
+        spec.new_dims,
+        spec.schema,
+        spec.table
+    )
+}
+
+pub async fn find_migration(db: &Db, spec: &MigrationSpec) -> Result<Option<i64>, MigrateError> {
+    let exists: bool = sqlx::query("select to_regclass('zerocache.migrations') is not null")
+        .fetch_one(db.pool())
+        .await?
+        .get(0);
+    if !exists {
+        return Ok(None);
+    }
+    let row = sqlx::query(
+        "select id from zerocache.migrations where schema_name = $1 and table_name = $2 and new_model = $3",
+    )
+    .bind(&spec.schema)
+    .bind(&spec.table)
+    .bind(&spec.new_model)
+    .fetch_optional(db.pool())
+    .await?;
+    Ok(row.map(|r| r.get(0)))
+}
+
 pub async fn start(db: &Db, spec: &MigrationSpec) -> Result<i64, MigrateError> {
     let schema = ident(&spec.schema)?;
     let table = ident(&spec.table)?;
@@ -145,6 +190,29 @@ pub async fn start(db: &Db, spec: &MigrationSpec) -> Result<i64, MigrateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec() -> MigrationSpec {
+        MigrationSpec {
+            schema: "public".into(),
+            table: "docs".into(),
+            id_column: "id".into(),
+            text_column: "content".into(),
+            old_model: "a".into(),
+            new_model: "b".into(),
+            new_dims: 3072,
+            new_type: VectorType::Halfvec,
+        }
+    }
+
+    #[test]
+    fn the_dry_run_says_what_will_be_created_and_what_will_not_change() {
+        let d = describe_start(&spec());
+        assert!(d.contains("zerocache.migrations"), "{d}");
+        assert!(d.contains("zerocache.\"docs_embedding_next\""), "{d}");
+        assert!(d.contains("halfvec(3072)"), "{d}");
+        assert!(d.contains("will not change"), "{d}");
+        assert!(!d.contains('\u{2014}'));
+    }
 
     #[test]
     fn identifiers_must_be_plain() {

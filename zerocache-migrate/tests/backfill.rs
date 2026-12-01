@@ -35,9 +35,18 @@ async fn backfill_fills_every_row_and_records_progress() {
     let id = start(&t.db, &spec()).await.unwrap();
     let p = FakeProvider::default();
 
-    let r = backfill(&t.db, id, &p, "key", &BackfillOpts { batch_size: 2 })
-        .await
-        .unwrap();
+    let r = backfill(
+        &t.db,
+        id,
+        &p,
+        "key",
+        &BackfillOpts {
+            batch_size: 2,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     assert_eq!(r.rows_embedded, 5);
     assert_eq!(t.db.side_row_count("docs_embedding_next").await.unwrap(), 5);
@@ -56,13 +65,31 @@ async fn running_backfill_again_costs_nothing() {
     seed(&t, 5).await;
     let id = start(&t.db, &spec()).await.unwrap();
     let p = FakeProvider::default();
-    backfill(&t.db, id, &p, "key", &BackfillOpts { batch_size: 3 })
-        .await
-        .unwrap();
+    backfill(
+        &t.db,
+        id,
+        &p,
+        "key",
+        &BackfillOpts {
+            batch_size: 3,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
-    let again = backfill(&t.db, id, &p, "key", &BackfillOpts { batch_size: 3 })
-        .await
-        .unwrap();
+    let again = backfill(
+        &t.db,
+        id,
+        &p,
+        "key",
+        &BackfillOpts {
+            batch_size: 3,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     assert_eq!(again.rows_embedded, 0);
     assert_eq!(p.texts(), 5);
@@ -79,14 +106,33 @@ async fn a_failure_keeps_finished_pages_and_the_next_run_finishes_the_rest() {
         ..Default::default()
     };
 
-    let first = backfill(&t.db, id, &flaky, "key", &BackfillOpts { batch_size: 2 }).await;
+    let first = backfill(
+        &t.db,
+        id,
+        &flaky,
+        "key",
+        &BackfillOpts {
+            batch_size: 2,
+            ..Default::default()
+        },
+    )
+    .await;
     assert!(first.is_err());
     assert_eq!(t.db.side_row_count("docs_embedding_next").await.unwrap(), 4);
 
     let steady = FakeProvider::default();
-    backfill(&t.db, id, &steady, "key", &BackfillOpts { batch_size: 2 })
-        .await
-        .unwrap();
+    backfill(
+        &t.db,
+        id,
+        &steady,
+        "key",
+        &BackfillOpts {
+            batch_size: 2,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(t.db.side_row_count("docs_embedding_next").await.unwrap(), 6);
     assert_eq!(steady.texts(), 2);
 }
@@ -104,10 +150,41 @@ async fn identical_texts_on_one_page_are_sent_to_the_provider_once() {
     let id = start(&t.db, &spec()).await.unwrap();
     let p = FakeProvider::default();
 
-    let r = backfill(&t.db, id, &p, "key", &BackfillOpts { batch_size: 10 })
-        .await
-        .unwrap();
+    let r = backfill(
+        &t.db,
+        id,
+        &p,
+        "key",
+        &BackfillOpts {
+            batch_size: 10,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     assert_eq!(r.rows_embedded, 3);
     assert_eq!(p.texts(), 2);
+}
+
+static LAST_PROGRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn remember(done: u64) {
+    LAST_PROGRESS.store(done, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn progress_is_reported_after_every_page() {
+    let t = support::pg().await;
+    seed(&t, 5).await;
+    let id = start(&t.db, &spec()).await.unwrap();
+    let opts = BackfillOpts {
+        batch_size: 2,
+        progress: Some(remember),
+    };
+    backfill(&t.db, id, &FakeProvider::default(), "key", &opts)
+        .await
+        .unwrap();
+    assert_eq!(LAST_PROGRESS.load(std::sync::atomic::Ordering::SeqCst), 5);
 }
