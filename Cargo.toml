@@ -15,6 +15,7 @@ members = [
     "zerocache-adapters-vertexai",
     "zerocache-adapters-anthropic",
     "zerocache-http",
+    "zerocache-migrate",
 ]
 # Deliberately NOT a member: the opt-in semantic tier (candle + a bundled
 # model). Keeping it out of `members` means `cargo build --workspace` /

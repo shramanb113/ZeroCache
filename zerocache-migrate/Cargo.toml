@@ -1,0 +1,21 @@
+[package]
+name = "zerocache-migrate"
+version.workspace = true
+edition.workspace = true
+description = "Embedding model migration for pgvector: scan, plan, backfill, switch"
+
+[lib]
+name = "zerocache_migrate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zerocache"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+walkdir = "2"

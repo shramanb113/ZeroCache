@@ -1,5 +1,8 @@
 # Zerocache — Product Requirements Document
 
+> **2026-12-01 update:** the project now leads with embedding model migration. See `ZEROCACHE_PIVOT_GUIDE.md` and `MIGRATE.md`. The caching proxy described below still exists and is unchanged.
+
+
 **Status:** Draft v2 — scope widened from single-consumer to any TS/Python agent orchestration framework
 **Owner:** Shraman
 **First consumer:** Argus (Mastra/TS + pgvector RAG pipeline) — validation case, not the target user

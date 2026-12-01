@@ -149,3 +149,25 @@ Roadmap Project 2. Full design: `docs/superpowers/specs/2026-08-29-cross-replica
 Any Redis error in the coordinator degrades to the safe default (lead / wait-elapsed / ignore), so a coordination outage is exactly today's per-replica behaviour, never a failed request. `zerocache-adapters-redis` took no new dependency: `std` threads + the `redis` crate's sync pub/sub.
 
 Independent of `ZEROCACHE_SEMANTIC` and the multi-replica semantic index (2026-08-29 entries above): the two features compose without interaction. `complete()` resolves a request exact-match -> semantic near-match -> provider call, and `coalesce_cross_replica` wraps only that final provider call, so a semantic hit returns early and never enters the cross-replica path.
+
+---
+
+## 2026-12-01: Repositioned around embedding model migration
+
+Full plan: `ZEROCACHE_PIVOT_GUIDE.md`. Settled by design review with the user; the point is to get replies from YC founders, so this is judged as a proof-of-work artifact first and a product second.
+
+**Why pivot:** as an LLM caching gateway the project competes with Helicone/Portkey/LiteLLM, and embedding token savings are a weak pitch. Embedding model migration is forced, recurring and solved today only by tutorials and hand-rolled scripts.
+
+**Expand/contract with a side table, not a column swap or alias:** the app's own SQL and ORM encode the vector type and dimension, so a rename-and-alias cutover is not transparent to a stranger's app. The old column keeps serving, the app flips one config value, and ZeroCache never swaps anything underneath it. State lives in a dedicated `zerocache` schema, so no `ALTER` on the user's table, no full-row rewrite bloat, no lock contention with app writes.
+
+**`migrate` does not use the cache in v1:** the checkpoint is in Postgres and `src_hash` makes catchup cheap; the new model's vectors are never in the cache. Coupling would force `owner_id`, `cache_scope` and adapter version to match exactly or silently degrade to full price. Consequently no `zerocache-engine` extraction, no proxy aliases, no proxy shadow-embedding (it cannot tell doc embeds from query embeds, so it pays for every live query).
+
+**Gateway surfaces are neither deleted nor feature-gated:** gating costs time and regression risk and does nothing for a DM reader. The README leads with migration; the gateway moves under "Also included".
+
+**Gates:** completeness is a hard gate (zero missing, zero hash mismatches, dims/type/operator-class checked); retrieval quality is advisory only, since synthetic-query metrics are noisy. Quality evidence uses LLM-written synthetic questions labelled by their source chunk, flagged as synthetic.
+
+**`scan` is the first-touch artifact:** read-only, pattern-based, TS + Python + SQL, every finding confidence-labelled, usable on a stranger's public repo with no DB access. Public proof-of-work posts precede DMs; first DMs at the end of M1.
+
+**Stop rule:** fewer than 2 substantive replies from the first 10 DMs means pause M2 and reassess.
+
+**Still open:** `finalize` fold-back mechanics (design pass at start of M3); whether enough YC targets have public pgvector repos (M0 sweep).

@@ -1,11 +1,38 @@
-# Zerocache
+# ZeroCache
 
-**A self-hosted caching proxy for LLM and embedding APIs.** Point your existing OpenAI- or Anthropic-compatible client at Zerocache instead of the provider, and repeated chat completions, `/v1/messages` calls, and embeddings come back in **~1 ms** instead of costing another API call.
+### Change your embedding model without taking your app down.
+
+Models get retired. Better ones keep coming. Moving a Postgres search index to a new model by hand is slow, and it's easy to get wrong. Your data keeps changing while you copy it, the index can fail at the very end after you've paid for everything, and once you switch there's no easy way back.
+
+ZeroCache does the move in small, safe steps. It checks the plan before it spends a cent.
+
+1. **Scan** your code to see everything the change will touch.
+2. **Plan** the cost and the time, and catch problems early.
+3. **Copy** your data to the new model in the background.
+4. **Compare** old and new search results side by side.
+5. **Switch** when you're ready. Go back if you need to.
+
+It works inside its own schema and never edits your tables. It starts with a dry run, and it won't delete anything unless you say so.
+
+Built for Postgres with pgvector, Supabase included. Written in Rust.
+
+> **Status:** the scan step works today. The other steps are being built, and the numbers will go in `demo/migration/` once they are measured, not before.
+
+Try the scan on any repo. It only reads files.
+
+```sh
+cargo run -p zerocache-migrate -- migrate scan ./your-app
+```
 
 [![CI](https://github.com/shramanb113/ZeroCache/actions/workflows/ci.yml/badge.svg)](https://github.com/shramanb113/ZeroCache/actions/workflows/ci.yml)
 [![Docker Publish](https://github.com/shramanb113/ZeroCache/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/shramanb113/ZeroCache/actions/workflows/docker-publish.yml)
 ![Rust](https://img.shields.io/badge/rust-1.97.1-orange)
 ![Image](https://img.shields.io/badge/image-14.7MB%20scratch-blue)
+
+## Also included: a caching proxy for LLM and embedding APIs
+
+Point your existing OpenAI- or Anthropic-compatible client at Zerocache instead of the provider, and repeated chat completions, `/v1/messages` calls, and embeddings come back in **~1 ms** instead of costing another API call.
+
 
 ```
 Your app  ──▶  Zerocache  ──▶  Real provider  (only on a cache miss)
