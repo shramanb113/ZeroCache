@@ -46,7 +46,7 @@ uvx zerocache-scan ./your-app
 
 Both download the tool once and check it. To run any other step this way, start with `migrate`, like `npx zerocache-scan migrate plan --table docs ...`.
 
-To scan every pull request, add the action to a workflow. It runs on Linux and macOS runners and comments when it finds something. Give the job `pull-requests: write` so it can comment.
+To scan every pull request, add the action to a workflow. It runs on Linux runners and comments when it finds something. Give the job `pull-requests: write` so it can comment.
 
 ```yaml
 - uses: actions/checkout@v4
