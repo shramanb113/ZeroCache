@@ -8,6 +8,7 @@ mod messages;
 mod otel;
 #[cfg(feature = "semantic")]
 mod semantic;
+mod spend;
 mod sse;
 mod wire;
 
@@ -33,7 +34,8 @@ use config::{
     DEFAULT_MISTRAL_BASE_URL, DEFAULT_OPENAI_BASE_URL,
 };
 use wire::{
-    DeleteResponse, EmbeddingObject, EmbeddingsRequest, EmbeddingsResponse, ErrorResponse, Usage,
+    DeleteResponse, Embedding, EmbeddingObject, EmbeddingsRequest, EmbeddingsResponse,
+    ErrorResponse, Usage,
 };
 use zerocache_adapters_anthropic::AnthropicMessagesProvider;
 use zerocache_adapters_azure::new_provider as new_azure_provider;
@@ -46,7 +48,9 @@ use zerocache_adapters_redis::{RedisCoordinator, RedisStore};
 use zerocache_adapters_sled::SledStore;
 use zerocache_adapters_vertexai::new_provider as new_vertexai_provider;
 use zerocache_core::derive_owner_id;
-use zerocache_ports::{CompletionStore, EmbeddingProvider, EmbeddingStore, ImageEmbeddingProvider};
+use zerocache_ports::{
+    CompletionStore, EmbedOptions, EmbeddingProvider, EmbeddingStore, ImageEmbeddingProvider,
+};
 
 #[tokio::main]
 async fn main() {
@@ -289,6 +293,9 @@ async fn main() {
         messages_providers,
         completion_in_flight: std::sync::Mutex::new(HashMap::new()),
         coordinator,
+        spend: config
+            .max_tokens_per_hour
+            .map_or_else(spend::SpendCap::off, spend::SpendCap::per_hour),
         #[cfg(feature = "semantic")]
         semantic,
     });
@@ -301,6 +308,20 @@ async fn main() {
             std::time::Duration::from_millis(config.semantic_poll_ms),
         ));
     }
+
+    let admin_token: Arc<Option<String>> = Arc::new(config.admin_token.clone());
+    if admin_token.is_some() {
+        tracing::info!("/metrics and /dashboard require ZEROCACHE_ADMIN_TOKEN");
+    }
+    let admin_routes = Router::new()
+        .route("/metrics", get(metrics_handler))
+        .route("/dashboard", get(dashboard::index))
+        .route("/dashboard/", get(dashboard::index))
+        .route("/dashboard/*path", get(dashboard::asset))
+        .route_layer(axum::middleware::from_fn(move |req, next| {
+            let token = Arc::clone(&admin_token);
+            require_admin(token, req, next)
+        }));
 
     let app = Router::new()
         .route(
@@ -319,12 +340,9 @@ async fn main() {
             "/:provider/v1/messages",
             post(messages_handler).delete(delete_messages_handler),
         )
-        .route("/metrics", get(metrics_handler))
         .route("/health", get(health_handler))
         .route("/ready", get(ready_handler))
-        .route("/dashboard", get(dashboard::index))
-        .route("/dashboard/", get(dashboard::index))
-        .route("/dashboard/*path", get(dashboard::asset))
+        .merge(admin_routes)
         .layer(axum::extract::DefaultBodyLimit::max(config.max_body_bytes))
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -539,10 +557,14 @@ async fn embeddings_handler(
         })?;
 
     let owner_id = derive_owner_id(&api_key);
-    let model = request.model;
     inputs_within_limit(request.input.len())?;
+    let bad_request = |error: String| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error }));
+    let format = request.encoding().map_err(bad_request)?;
+    let dimensions = request.checked_dimensions().map_err(bad_request)?;
+    let model = request.model;
     let texts = request.input;
 
+    refuse_over_cap(&state, &owner_id)?;
     let embed_request = EmbedRequest {
         provider,
         provider_name: &provider_name,
@@ -550,6 +572,7 @@ async fn embeddings_handler(
         owner_id,
         model: &model,
         texts: &texts,
+        options: EmbedOptions { dimensions },
     };
 
     let result = embed_batch(&state, embed_request).await;
@@ -567,12 +590,15 @@ async fn embeddings_handler(
         )
     })?;
 
+    state
+        .spend
+        .record(owner_id, u64::from(stats.provider_total_tokens));
     let data = vectors
         .into_iter()
         .enumerate()
         .map(|(index, embedding)| EmbeddingObject {
             object: "embedding",
-            embedding,
+            embedding: Embedding::encode(embedding, format),
             index,
         })
         .collect();
@@ -642,8 +668,11 @@ async fn delete_handler(
         })?;
 
     let owner_id = derive_owner_id(&api_key);
-    let model = request.model;
     inputs_within_limit(request.input.len())?;
+    let dimensions = request
+        .checked_dimensions()
+        .map_err(|error| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error })))?;
+    let model = request.model;
     let texts = request.input;
 
     let delete_request = DeleteRequest {
@@ -652,6 +681,7 @@ async fn delete_handler(
         owner_id,
         model: &model,
         texts: &texts,
+        options: EmbedOptions { dimensions },
     };
 
     let deleted = delete_batch(&state, delete_request).await.map_err(|err| {
@@ -702,6 +732,15 @@ async fn image_embeddings_handler(
             )
         })?;
 
+    if request.dimensions.is_some() || request.encoding_format.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: "dimensions and encoding_format are not supported for image embeddings"
+                    .to_string(),
+            }),
+        ));
+    }
     let owner_id = derive_owner_id(&api_key);
     let model = request.model;
 
@@ -741,7 +780,7 @@ async fn image_embeddings_handler(
         .enumerate()
         .map(|(index, embedding)| EmbeddingObject {
             object: "embedding",
-            embedding,
+            embedding: Embedding::Floats(embedding),
             index,
         })
         .collect();
@@ -923,6 +962,7 @@ async fn chat_completions_handler(
         }
 
         let owner_id = derive_owner_id(&api_key);
+        refuse_over_cap(&state, &owner_id)?;
         let outcome = completion::complete_streaming(
             Arc::clone(&state),
             completion::CompletionStreamRequest {
@@ -952,6 +992,7 @@ async fn chat_completions_handler(
     }
 
     let owner_id = derive_owner_id(&api_key);
+    refuse_over_cap(&state, &owner_id)?;
 
     let outcome = complete(
         &state,
@@ -977,6 +1018,12 @@ async fn chat_completions_handler(
             }),
         )
     })?;
+
+    if !outcome.hit {
+        state
+            .spend
+            .record(owner_id, spend::tokens_in_reply(&outcome.response.body));
+    }
 
     // Forward the upstream status verbatim (a hit is always 200); a value
     // outside the valid range would only come from a broken upstream, so
@@ -1218,6 +1265,7 @@ async fn messages_handler(
     }
 
     let owner_id = derive_owner_id(&api_key);
+    refuse_over_cap(&state, &owner_id)?;
     let outcome = messages::complete_messages(
         &state,
         messages::MessagesRequest {
@@ -1243,6 +1291,12 @@ async fn messages_handler(
             }),
         )
     })?;
+
+    if !outcome.hit {
+        state
+            .spend
+            .record(owner_id, spend::tokens_in_reply(&outcome.response.body));
+    }
 
     // Forward the upstream status verbatim (a hit is 200); an out-of-range
     // value can only come from a broken upstream -> 502.
@@ -1453,6 +1507,95 @@ fn streaming_response(outcome: completion::StreamingOutcome) -> Response {
             response
         }
     }
+}
+
+/// Whether a request may see the operator pages. Open when no token is set;
+/// otherwise the token must arrive as a bearer header, a cookie, or `?token=`.
+fn admin_allowed(token: Option<&str>, headers: &HeaderMap, query: Option<&str>) -> bool {
+    let Some(want) = token else { return true };
+    let same = |got: &str| {
+        got.len() == want.len()
+            && got
+                .bytes()
+                .zip(want.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0
+    };
+    if let Some(got) = extract_bearer_token(headers) {
+        if same(&got) {
+            return true;
+        }
+    }
+    if let Some(cookies) = headers
+        .get(axum::http::header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+    {
+        for part in cookies.split(';') {
+            if let Some(got) = part.trim().strip_prefix("zc_admin=") {
+                if same(got) {
+                    return true;
+                }
+            }
+        }
+    }
+    query
+        .into_iter()
+        .flat_map(|q| q.split('&'))
+        .filter_map(|kv| kv.strip_prefix("token="))
+        .any(same)
+}
+
+async fn require_admin(
+    token: Arc<Option<String>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let allowed = admin_allowed(token.as_deref(), req.headers(), req.uri().query());
+    if !allowed {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(ErrorResponse {
+                error: "this page needs the admin token (ZEROCACHE_ADMIN_TOKEN)".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    // Remember a token given in the address bar, so the dashboard's own
+    // polling of /metrics works without changing the page.
+    let from_query = token.is_some()
+        && extract_bearer_token(req.headers()).is_none()
+        && req
+            .uri()
+            .query()
+            .is_some_and(|q| q.split('&').any(|kv| kv.starts_with("token=")));
+    let mut response = next.run(req).await;
+    if from_query {
+        if let Some(t) = token.as_deref() {
+            if let Ok(v) = format!("zc_admin={t}; Path=/; HttpOnly; SameSite=Strict").parse() {
+                response
+                    .headers_mut()
+                    .append(axum::http::header::SET_COOKIE, v);
+            }
+        }
+    }
+    response
+}
+
+/// Refuses a caller who has used up their hourly token allowance.
+fn refuse_over_cap(
+    state: &AppState,
+    owner: &[u8; 32],
+) -> Result<(), (StatusCode, Json<ErrorResponse>)> {
+    state.spend.check(owner).map_err(|seconds| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ErrorResponse {
+                error: format!(
+                    "hourly token limit reached for this key (ZEROCACHE_MAX_TOKENS_PER_HOUR), try again in {seconds} seconds"
+                ),
+            }),
+        )
+    })
 }
 
 async fn track_http(
@@ -1705,6 +1848,7 @@ mod tests {
             messages_providers: mp,
             completion_in_flight: StdMutex::new(StdHashMap::new()),
             coordinator: Arc::new(crate::coalesce::NoopCoordinator),
+            spend: crate::spend::SpendCap::off(),
             #[cfg(feature = "semantic")]
             semantic: None,
         });
@@ -1851,6 +1995,7 @@ mod tests {
             messages_providers: mp,
             completion_in_flight: StdMutex::new(StdHashMap::new()),
             coordinator: Arc::new(crate::coalesce::NoopCoordinator),
+            spend: crate::spend::SpendCap::off(),
             #[cfg(feature = "semantic")]
             semantic: None,
         });
@@ -1970,5 +2115,51 @@ mod request_limits_tests {
         let texts: Vec<String> = (0..MAX_INPUTS + 1).map(|i| i.to_string()).collect();
         assert!(inputs_within_limit(texts.len()).is_err());
         assert!(inputs_within_limit(MAX_INPUTS).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod admin_tests {
+    use super::*;
+
+    fn with(header: &str, value: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(
+            axum::http::HeaderName::from_bytes(header.as_bytes()).unwrap(),
+            value.parse().unwrap(),
+        );
+        h
+    }
+
+    #[test]
+    fn open_when_no_token_is_configured() {
+        assert!(admin_allowed(None, &HeaderMap::new(), None));
+    }
+
+    #[test]
+    fn a_token_is_required_and_accepted_three_ways() {
+        let t = Some("s3cret");
+        assert!(!admin_allowed(t, &HeaderMap::new(), None));
+        assert!(!admin_allowed(
+            t,
+            &with("authorization", "Bearer nope"),
+            None
+        ));
+        assert!(!admin_allowed(t, &HeaderMap::new(), Some("token=nope")));
+        assert!(admin_allowed(
+            t,
+            &with("authorization", "Bearer s3cret"),
+            None
+        ));
+        assert!(admin_allowed(
+            t,
+            &with("cookie", "a=b; zc_admin=s3cret"),
+            None
+        ));
+        assert!(admin_allowed(
+            t,
+            &HeaderMap::new(),
+            Some("x=1&token=s3cret")
+        ));
     }
 }

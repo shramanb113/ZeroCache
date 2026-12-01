@@ -68,6 +68,13 @@ impl fmt::Display for ProviderError {
 
 impl std::error::Error for ProviderError {}
 
+/// Per-request options that change which vector comes back. Part of the cache
+/// key, so two requests that differ here never share an entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EmbedOptions {
+    pub dimensions: Option<u32>,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProviderUsage {
     pub prompt_tokens: u32,
@@ -314,6 +321,27 @@ pub trait EmbeddingProvider: Send + Sync {
         model: &str,
         texts: &[String],
     ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError>;
+
+    /// Like `embed_batch`, with the optional per-request knobs that change the
+    /// vector. An adapter that cannot honor a requested option must refuse it,
+    /// never ignore it: an ignored `dimensions` would hand back a vector of the
+    /// wrong size and cache it under the right-looking key.
+    async fn embed_batch_with(
+        &self,
+        api_key: &str,
+        model: &str,
+        texts: &[String],
+        options: &EmbedOptions,
+    ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+        if options.dimensions.is_some() {
+            return Err(upstream_error(
+                400,
+                "Bad Request",
+                "this provider does not support the `dimensions` parameter",
+            ));
+        }
+        self.embed_batch(api_key, model, texts).await
+    }
 
     /// Identifies this adapter's own build for cache-key purposes — tied to
     /// the adapter crate's `Cargo.toml` version, not a manually maintained
@@ -619,6 +647,47 @@ mod provider_error_tests {
         assert!(!e.to_string().contains('\n'));
         let long = super::upstream_error(500, "x", &"a".repeat(5000));
         assert!(long.0.len() < 400);
+    }
+
+    #[tokio::test]
+    async fn a_provider_without_dimensions_support_refuses_instead_of_ignoring() {
+        use super::{EmbedOptions, EmbeddingProvider, ProviderUsage};
+        struct Plain;
+        #[async_trait::async_trait]
+        impl EmbeddingProvider for Plain {
+            async fn embed_batch(
+                &self,
+                _: &str,
+                _: &str,
+                t: &[String],
+            ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+                Ok((vec![vec![1.0]; t.len()], ProviderUsage::default()))
+            }
+            fn version(&self) -> &'static str {
+                "v"
+            }
+            fn cache_scope(&self, _: &str) -> Result<String, ProviderError> {
+                Ok("s".into())
+            }
+        }
+        let texts = ["a".to_string()];
+        assert!(Plain
+            .embed_batch_with("k", "m", &texts, &EmbedOptions::default())
+            .await
+            .is_ok());
+        let err = Plain
+            .embed_batch_with(
+                "k",
+                "m",
+                &texts,
+                &EmbedOptions {
+                    dimensions: Some(256),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.status_hint(), Some(400));
+        assert!(err.to_string().contains("dimensions"));
     }
 
     #[test]

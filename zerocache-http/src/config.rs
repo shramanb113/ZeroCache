@@ -102,6 +102,10 @@ pub struct Config {
     pub semantic_poll_ms: u64,
     /// Largest request body accepted, in bytes (ZEROCACHE_MAX_BODY_BYTES).
     pub max_body_bytes: usize,
+    /// When set, `/metrics` and `/dashboard` require it (ZEROCACHE_ADMIN_TOKEN).
+    pub admin_token: Option<String>,
+    /// Provider tokens one caller may use per rolling hour (ZEROCACHE_MAX_TOKENS_PER_HOUR). Off when unset.
+    pub max_tokens_per_hour: Option<u64>,
 }
 
 /// Resolves an optional env-var override to a string value, falling back to
@@ -261,6 +265,14 @@ impl Config {
             max_body_bytes: parse_max_body_bytes(
                 std::env::var("ZEROCACHE_MAX_BODY_BYTES").ok().as_deref(),
             ),
+            max_tokens_per_hour: std::env::var("ZEROCACHE_MAX_TOKENS_PER_HOUR")
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|n| *n > 0),
+            admin_token: std::env::var("ZEROCACHE_ADMIN_TOKEN")
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
         }
     }
 }

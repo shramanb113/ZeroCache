@@ -2,8 +2,9 @@ use reqwest_middleware::ClientBuilder;
 use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
 use serde::{Deserialize, Serialize};
 use zerocache_ports::{
-    ChatCompletionProvider, ChatCompletionResponse, CompletionUsage, EmbeddingProvider,
-    ProviderError, ProviderUsage, SseByteStream, StreamingChatCompletionProvider,
+    ChatCompletionProvider, ChatCompletionResponse, CompletionUsage, EmbedOptions,
+    EmbeddingProvider, ProviderError, ProviderUsage, SseByteStream,
+    StreamingChatCompletionProvider,
 };
 
 // Deliberately conservative and uniform across all three provider adapters
@@ -64,6 +65,8 @@ impl OpenAiProvider {
 struct EmbeddingsRequest<'a> {
     model: &'a str,
     input: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dimensions: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +95,17 @@ impl EmbeddingProvider for OpenAiProvider {
         model: &str,
         texts: &[String],
     ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+        self.embed_batch_with(api_key, model, texts, &EmbedOptions::default())
+            .await
+    }
+
+    async fn embed_batch_with(
+        &self,
+        api_key: &str,
+        model: &str,
+        texts: &[String],
+        options: &EmbedOptions,
+    ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
         let mut ordered = vec![Vec::new(); texts.len()];
         let mut prompt_tokens = 0u32;
         let mut total_tokens = 0u32;
@@ -101,6 +115,7 @@ impl EmbeddingProvider for OpenAiProvider {
             let body = EmbeddingsRequest {
                 model,
                 input: chunk,
+                dimensions: options.dimensions,
             };
 
             let sent = self
@@ -375,6 +390,35 @@ mod tests {
                 .await;
             assert!(result.is_err(), "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn dimensions_are_sent_upstream_only_when_asked_for() {
+        let server = MockServer::start_async().await;
+        let with = server
+            .mock_async(|when, then| {
+                when.method(POST)
+                    .path("/v1/embeddings")
+                    .json_body_partial(r#"{"dimensions":256}"#);
+                then.status(200).json_body(serde_json::json!({
+                    "data": [{"embedding": [1.0], "index": 0}],
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1}
+                }));
+            })
+            .await;
+        let provider = OpenAiProvider::new(server.base_url());
+        provider
+            .embed_batch_with(
+                "k",
+                "m",
+                &["a".to_string()],
+                &EmbedOptions {
+                    dimensions: Some(256),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(with.hits_async().await, 1);
     }
 
     #[tokio::test]

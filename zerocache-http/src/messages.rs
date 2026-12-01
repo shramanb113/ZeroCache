@@ -489,6 +489,7 @@ mod tests {
             messages_providers: HashMap::new(),
             completion_in_flight: Mutex::new(HashMap::new()),
             coordinator: Arc::new(crate::coalesce::NoopCoordinator),
+            spend: crate::spend::SpendCap::off(),
             #[cfg(feature = "semantic")]
             semantic: None,
         }

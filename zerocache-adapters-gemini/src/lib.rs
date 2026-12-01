@@ -1,7 +1,9 @@
 use reqwest_middleware::ClientBuilder;
 use reqwest_retry::{policies::ExponentialBackoff, RetryTransientMiddleware};
 use serde::{Deserialize, Serialize};
-use zerocache_ports::{EmbeddingProvider, ImageEmbeddingProvider, ProviderError, ProviderUsage};
+use zerocache_ports::{
+    EmbedOptions, EmbeddingProvider, ImageEmbeddingProvider, ProviderError, ProviderUsage,
+};
 
 // See zerocache-adapters-openai for why this is a single conservative
 // constant shared uniformly across adapters rather than a tuned per-provider
@@ -53,6 +55,11 @@ struct BatchEmbedRequest {
 struct EmbedContentRequest {
     model: String,
     content: Content,
+    #[serde(
+        rename = "outputDimensionality",
+        skip_serializing_if = "Option::is_none"
+    )]
+    output_dimensionality: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -83,6 +90,17 @@ impl EmbeddingProvider for GeminiProvider {
         model: &str,
         texts: &[String],
     ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+        self.embed_batch_with(api_key, model, texts, &EmbedOptions::default())
+            .await
+    }
+
+    async fn embed_batch_with(
+        &self,
+        api_key: &str,
+        model: &str,
+        texts: &[String],
+        options: &EmbedOptions,
+    ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
         let qualified_model = format!("models/{model}");
         let mut vectors = Vec::with_capacity(texts.len());
 
@@ -95,6 +113,7 @@ impl EmbeddingProvider for GeminiProvider {
                         content: Content {
                             parts: vec![Part { text: text.clone() }],
                         },
+                        output_dimensionality: options.dimensions,
                     })
                     .collect(),
             };
@@ -262,6 +281,33 @@ mod tests {
 
     use super::*;
     use zerocache_ports::ImageInput;
+
+    #[tokio::test]
+    async fn dimensions_become_output_dimensionality_upstream() {
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method(POST)
+                    .path("/v1beta/models/m:batchEmbedContents")
+                    .json_body_partial(r#"{"requests":[{"outputDimensionality":256}]}"#);
+                then.status(200)
+                    .json_body(json!({ "embeddings": [{ "values": [1.0] }] }));
+            })
+            .await;
+        let provider = GeminiProvider::new(server.base_url());
+        provider
+            .embed_batch_with(
+                "k",
+                "m",
+                &["a".to_string()],
+                &EmbedOptions {
+                    dimensions: Some(256),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(mock.hits_async().await, 1);
+    }
 
     #[tokio::test]
     async fn embed_batch_sends_x_goog_api_key_not_bearer_auth() {

@@ -14,7 +14,7 @@ use tracing::Instrument;
 use zerocache_core::{canonicalize_text, normalize_text, reconcile, CacheKey};
 use zerocache_ports::ImageInput;
 use zerocache_ports::{
-    ChatCompletionProvider, ChatCompletionResponse, CompletionStore, CompletionUsage,
+    ChatCompletionProvider, ChatCompletionResponse, CompletionStore, CompletionUsage, EmbedOptions,
     EmbeddingProvider, EmbeddingStore, ImageEmbeddingProvider, ProviderError, ProviderUsage,
     StoreError,
 };
@@ -88,6 +88,7 @@ where
 }
 
 pub struct AppState {
+    pub spend: crate::spend::SpendCap,
     pub store: Arc<dyn EmbeddingStore>,
     pub providers: HashMap<String, Arc<dyn EmbeddingProvider>>,
     // Only ever populated with "gemini" -- see CLAUDE.md Deviations: OpenAI
@@ -479,6 +480,16 @@ pub struct BatchStats {
 /// metrics label — kept separate from the adapter reference itself since the
 /// registry is keyed by name, not by adapter identity), whose namespace this
 /// is, and the batch itself.
+/// The model name as it enters the cache key. Requests that ask for a different
+/// output size must never share an entry, so the size is part of the identity;
+/// a request with no options keeps exactly the key it always had.
+pub(crate) fn key_model(model: &str, options: &EmbedOptions) -> String {
+    match options.dimensions {
+        Some(n) => format!("{model}\u{1f}dimensions={n}"),
+        None => model.to_string(),
+    }
+}
+
 pub struct EmbedRequest<'a> {
     // Owned (Arc), not borrowed like the other fields: fetch_coalesced
     // needs to build a 'static future that can outlive this request's own
@@ -489,6 +500,7 @@ pub struct EmbedRequest<'a> {
     pub owner_id: [u8; 32],
     pub model: &'a str,
     pub texts: &'a [String],
+    pub options: EmbedOptions,
 }
 
 /// Runs the cache flow for one batch: reconcile against the store (scoped to
@@ -545,6 +557,7 @@ pub async fn embed_batch(
         .iter()
         .map(|text| canonicalize_text(text))
         .collect();
+    let model_for_key = key_model(request.model, &request.options);
     let keys: Vec<CacheKey> = key_texts
         .iter()
         .map(|text| {
@@ -552,7 +565,7 @@ pub async fn embed_batch(
                 request.owner_id,
                 request.provider_name,
                 &cache_scope,
-                request.model,
+                &model_for_key,
                 provider_version,
                 text,
             )
@@ -616,6 +629,7 @@ pub async fn embed_batch(
             request.provider_name,
             request.api_key,
             request.model,
+            request.options,
             &unique_keys,
             &unique_miss_texts,
         )
@@ -893,12 +907,14 @@ pub async fn delete_image_batch(
 /// when a real coordinator is configured (item 26); the coordinator works one
 /// CacheKey at a time, so a multi-key claim keeps exactly the old behaviour.
 #[tracing::instrument(skip_all, fields(unique_keys = unique_keys.len(), claimed, piggybacked))]
+#[allow(clippy::too_many_arguments)]
 async fn fetch_coalesced(
     state: &AppState,
     provider: Arc<dyn EmbeddingProvider>,
     provider_name: &str,
     api_key: &str,
     model: &str,
+    options: EmbedOptions,
     unique_keys: &[CacheKey],
     unique_texts: &[String],
 ) -> Result<(HashMap<CacheKey, Vec<f32>>, ProviderUsage), AppError> {
@@ -940,7 +956,12 @@ async fn fetch_coalesced(
                     match single_key {
                         None => {
                             let (vectors, usage) = provider
-                                .embed_batch(&api_key, &model, &claim_texts_for_future)
+                                .embed_batch_with(
+                                    &api_key,
+                                    &model,
+                                    &claim_texts_for_future,
+                                    &options,
+                                )
                                 .await?;
                             let by_key = claim_keys_for_future.into_iter().zip(vectors).collect();
                             Ok((Arc::new(by_key), usage))
@@ -980,7 +1001,12 @@ async fn fetch_coalesced(
                                     let store = Arc::clone(&store);
                                     move || async move {
                                         let (vectors, usage) = provider
-                                            .embed_batch(&api_key, &model, &[single_text])
+                                            .embed_batch_with(
+                                                &api_key,
+                                                &model,
+                                                &[single_text],
+                                                &options,
+                                            )
                                             .await
                                             .map_err(AppError::Provider)?;
                                         let vector = vectors.into_iter().next().expect(
@@ -1187,6 +1213,7 @@ pub struct DeleteRequest<'a> {
     pub owner_id: [u8; 32],
     pub model: &'a str,
     pub texts: &'a [String],
+    pub options: EmbedOptions,
 }
 
 /// Deletes the cache entries that a matching `POST` with the same
@@ -1200,6 +1227,7 @@ pub async fn delete_batch(state: &AppState, request: DeleteRequest<'_>) -> Resul
         .provider
         .cache_scope(request.model)
         .map_err(AppError::Provider)?;
+    let model_for_key = key_model(request.model, &request.options);
     let keys: Vec<CacheKey> = request
         .texts
         .iter()
@@ -1208,7 +1236,7 @@ pub async fn delete_batch(state: &AppState, request: DeleteRequest<'_>) -> Resul
                 request.owner_id,
                 request.provider_name,
                 &cache_scope,
-                request.model,
+                &model_for_key,
                 provider_version,
                 // Must mirror `embed_batch`'s key derivation exactly, so a
                 // DELETE removes the entry a canonical-equal POST wrote.
@@ -1566,6 +1594,7 @@ mod tests {
             messages_providers: StdHashMap::new(),
             completion_in_flight: Mutex::new(StdHashMap::new()),
             coordinator: Arc::new(crate::coalesce::NoopCoordinator),
+            spend: crate::spend::SpendCap::off(),
             #[cfg(feature = "semantic")]
             semantic: None,
         }
@@ -1594,6 +1623,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1622,6 +1652,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1661,6 +1692,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1688,6 +1720,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1703,6 +1736,7 @@ mod tests {
                 owner_id: OWNER_B,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1728,6 +1762,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await;
@@ -1750,6 +1785,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await;
@@ -1774,6 +1810,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1790,6 +1827,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &mistral_texts,
+                options: EmbedOptions::default(),
             },
         )
         .await;
@@ -1849,6 +1887,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1868,6 +1907,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1935,6 +1975,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &first,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1951,6 +1992,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &second,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -1995,6 +2037,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2031,6 +2074,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &written,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2045,6 +2089,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &to_delete,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2060,6 +2105,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &written,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2126,6 +2172,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2145,6 +2192,85 @@ mod tests {
         assert_eq!(
             stats.misses, 3,
             "hit/miss accounting still reflects all three original positions"
+        );
+    }
+
+    #[tokio::test]
+    async fn different_dimensions_never_share_a_cache_entry() {
+        struct SizedProvider {
+            seen: std::sync::Mutex<Vec<Option<u32>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EmbeddingProvider for SizedProvider {
+            async fn embed_batch(
+                &self,
+                api_key: &str,
+                model: &str,
+                texts: &[String],
+            ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+                self.embed_batch_with(api_key, model, texts, &EmbedOptions::default())
+                    .await
+            }
+
+            async fn embed_batch_with(
+                &self,
+                _api_key: &str,
+                _model: &str,
+                texts: &[String],
+                options: &EmbedOptions,
+            ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+                self.seen.lock().unwrap().push(options.dimensions);
+                let n = options.dimensions.unwrap_or(4) as usize;
+                Ok((vec![vec![1.0; n]; texts.len()], ProviderUsage::default()))
+            }
+
+            fn version(&self) -> &'static str {
+                "mock-v1"
+            }
+
+            fn cache_scope(&self, _model: &str) -> Result<String, ProviderError> {
+                Ok("mock-scope".to_string())
+            }
+        }
+
+        let state = state_with(MockStore::empty());
+        let provider = Arc::new(SizedProvider {
+            seen: std::sync::Mutex::new(Vec::new()),
+        });
+        let texts = vec!["same text".to_string()];
+        let run = |dimensions: Option<u32>| {
+            let provider = Arc::clone(&provider);
+            let state = &state;
+            let texts = &texts;
+            async move {
+                embed_batch(
+                    state,
+                    EmbedRequest {
+                        provider: provider as Arc<dyn EmbeddingProvider>,
+                        provider_name: "openai",
+                        api_key: "key",
+                        owner_id: OWNER_A,
+                        model: "m",
+                        texts,
+                        options: EmbedOptions { dimensions },
+                    },
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        assert_eq!(run(Some(2)).await.0[0].len(), 2);
+        assert_eq!(run(Some(3)).await.0[0].len(), 3);
+        assert_eq!(run(None).await.0[0].len(), 4);
+        let again = run(Some(2)).await;
+        assert_eq!(again.0[0].len(), 2);
+        assert_eq!(again.1.hits, 1, "the same size must be a cache hit");
+        assert_eq!(
+            *provider.seen.lock().unwrap(),
+            vec![Some(2), Some(3), None],
+            "each distinct size is fetched once, with the size forwarded"
         );
     }
 
@@ -2193,6 +2319,7 @@ mod tests {
                     owner_id: OWNER_A,
                     model: "m",
                     texts: &texts,
+                    options: EmbedOptions::default(),
                 },
             )
         };
@@ -2272,6 +2399,7 @@ mod tests {
                     owner_id: OWNER_A,
                     model: "m",
                     texts: &texts,
+                    options: EmbedOptions::default(),
                 },
             )
         });
@@ -2317,6 +2445,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2336,6 +2465,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &differently_spaced_texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2369,6 +2499,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2384,6 +2515,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2409,6 +2541,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await;
@@ -2860,6 +2993,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2882,6 +3016,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -2969,6 +3104,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -3005,6 +3141,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await
@@ -3029,6 +3166,7 @@ mod tests {
                 owner_id: OWNER_A,
                 model: "m",
                 texts: &texts,
+                options: EmbedOptions::default(),
             },
         )
         .await

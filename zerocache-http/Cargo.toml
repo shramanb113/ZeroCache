@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+base64 = "0.22"
 zerocache-core = { path = "../zerocache-core" }
 zerocache-ports = { path = "../zerocache-ports" }
 zerocache-adapters-sled = { path = "../zerocache-adapters-sled" }

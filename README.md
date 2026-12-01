@@ -48,11 +48,25 @@ It works for Postgres with pgvector, Supabase included.
 
 ### 2. A cache that saves you money
 
-Put ZeroCache between your app and the AI company. Ask the same question twice and you only pay once. The second answer comes back in about a millisecond for free.
+Put ZeroCache between your app and the AI company. Ask the same question twice and you only pay once. The second answer comes back in under a millisecond for free.
 
 This works today for chat, for Claude, and for embeddings. It helps most when you re-run tests, retry failed calls, or have a team of agents sending nearly the same prompts over and over.
 
 There's a live page that shows how much it has saved you.
+
+### How fast is it?
+
+We measured a saved answer for a 3072-number vector on one laptop, with the proxy and the test script on the same machine:
+
+| | One at a time | 16 at once | 64 at once |
+| --- | --- | --- | --- |
+| Answers per second | 1,420 | 5,190 | 4,324 |
+| Typical wait | 0.7 ms | 2.6 ms | 8.6 ms |
+| Slowest 1 in 100 | 1.2 ms | 8 ms | 31 ms |
+
+With Redis shared between copies it's slower, about 2,800 per second, because every answer makes a trip to Redis. The test script is plain Python, so these numbers are a floor, not a ceiling. You can run it yourself: `demo/bench/hit-bench.py`.
+
+Ask for `encoding_format: base64` and the same answer is 16 KB instead of 39 KB.
 
 ## Try it in two minutes
 
@@ -95,6 +109,8 @@ Anything that can talk to OpenAI or Claude works the same way, in any language. 
 - **People can't see each other's data.** Every user gets their own private cache.
 - **A wrong answer is never saved.** Failed calls are passed through and forgotten.
 - **Tiny and simple.** The Docker image is about 15 MB with nothing extra inside.
+- **A spending brake, if you want one.** Set `ZEROCACHE_MAX_TOKENS_PER_HOUR` and one key can't run up your bill in a loop.
+- **Lock the pages, if you want to.** Set `ZEROCACHE_ADMIN_TOKEN` and only people with it can see `/dashboard` and `/metrics`.
 
 ## What works and what doesn't yet
 

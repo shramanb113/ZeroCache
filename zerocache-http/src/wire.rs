@@ -5,6 +5,62 @@ pub struct EmbeddingsRequest {
     pub model: String,
     #[serde(deserialize_with = "deserialize_input")]
     pub input: Vec<String>,
+    /// Output size, for models that can shorten their vectors. Forwarded
+    /// upstream and part of the cache key.
+    #[serde(default)]
+    pub dimensions: Option<u32>,
+    /// `float` (default) or `base64`. Only changes how the cached vector is
+    /// written into the response, never what is cached.
+    #[serde(default)]
+    pub encoding_format: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncodingFormat {
+    Float,
+    Base64,
+}
+
+impl EmbeddingsRequest {
+    pub fn encoding(&self) -> Result<EncodingFormat, String> {
+        match self.encoding_format.as_deref() {
+            None | Some("float") => Ok(EncodingFormat::Float),
+            Some("base64") => Ok(EncodingFormat::Base64),
+            Some(other) => Err(format!(
+                "unsupported encoding_format '{other}' (use 'float' or 'base64')"
+            )),
+        }
+    }
+
+    pub fn checked_dimensions(&self) -> Result<Option<u32>, String> {
+        match self.dimensions {
+            Some(0) => Err("dimensions must be at least 1".to_string()),
+            other => Ok(other),
+        }
+    }
+}
+
+/// One vector as the client asked for it: a list of numbers, or the same
+/// numbers as little-endian f32 bytes in base64 (what OpenAI's own SDKs send
+/// by default, roughly a third the size of the JSON list).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Embedding {
+    Floats(Vec<f32>),
+    Base64(String),
+}
+
+impl Embedding {
+    pub fn encode(vector: Vec<f32>, format: EncodingFormat) -> Embedding {
+        match format {
+            EncodingFormat::Float => Embedding::Floats(vector),
+            EncodingFormat::Base64 => {
+                use base64::Engine;
+                let bytes: Vec<u8> = vector.iter().flat_map(|f| f.to_le_bytes()).collect();
+                Embedding::Base64(base64::engine::general_purpose::STANDARD.encode(bytes))
+            }
+        }
+    }
 }
 
 // OpenAI's real /v1/embeddings contract accepts `input` as either a single
@@ -51,7 +107,7 @@ pub struct EmbeddingObject {
     // Anticipated ahead of the Python/LlamaIndex work rather than found by
     // it, unlike the `input` bug.
     pub object: &'static str,
-    pub embedding: Vec<f32>,
+    pub embedding: Embedding,
     pub index: usize,
 }
 
@@ -99,5 +155,57 @@ mod tests {
             result.is_err(),
             "an array of numbers must still be rejected, not silently coerced"
         );
+    }
+}
+
+#[cfg(test)]
+mod embedding_format_tests {
+    use super::*;
+
+    #[test]
+    fn base64_round_trips_to_the_same_floats() {
+        use base64::Engine;
+        let v = vec![1.5f32, -2.25, 0.0, 3.0e-3];
+        let Embedding::Base64(text) = Embedding::encode(v.clone(), EncodingFormat::Base64) else {
+            panic!("expected base64");
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .unwrap();
+        let back: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        assert_eq!(back, v);
+    }
+
+    #[test]
+    fn float_stays_a_json_array_and_base64_a_string() {
+        let f =
+            serde_json::to_string(&Embedding::encode(vec![1.0], EncodingFormat::Float)).unwrap();
+        let b =
+            serde_json::to_string(&Embedding::encode(vec![1.0], EncodingFormat::Base64)).unwrap();
+        assert_eq!(f, "[1.0]");
+        assert!(b.starts_with('"') && b.ends_with('"'), "{b}");
+    }
+
+    #[test]
+    fn request_options_are_parsed_and_validated() {
+        let r: EmbeddingsRequest = serde_json::from_str(
+            r#"{"model":"m","input":"x","dimensions":256,"encoding_format":"base64"}"#,
+        )
+        .unwrap();
+        assert_eq!(r.checked_dimensions(), Ok(Some(256)));
+        assert_eq!(r.encoding(), Ok(EncodingFormat::Base64));
+        let bad: EmbeddingsRequest = serde_json::from_str(
+            r#"{"model":"m","input":"x","dimensions":0,"encoding_format":"hex"}"#,
+        )
+        .unwrap();
+        assert!(bad.checked_dimensions().is_err());
+        assert!(bad.encoding().is_err());
+        let plain: EmbeddingsRequest =
+            serde_json::from_str(r#"{"model":"m","input":"x"}"#).unwrap();
+        assert_eq!(plain.checked_dimensions(), Ok(None));
+        assert_eq!(plain.encoding(), Ok(EncodingFormat::Float));
     }
 }
