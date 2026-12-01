@@ -986,17 +986,15 @@ async fn fetch_coalesced(
     let mut claimed_usage = ProviderUsage::default();
 
     if let Some(claim_fut) = own_claim {
-        let (vectors, usage) = claim_fut.await.map_err(AppError::Provider)?;
+        let cleanup = ClaimCleanup {
+            map: &state.in_flight,
+            keys: &claim_keys,
+        };
+        let result = claim_fut.await;
+        drop(cleanup);
+        let (vectors, usage) = result.map_err(AppError::Provider)?;
         resolved.extend(vectors.iter().map(|(k, v)| (*k, v.clone())));
         claimed_usage = usage;
-
-        // Remove our claimed keys now that they're resolved, so a later,
-        // genuinely new miss for the same key starts a fresh fetch instead
-        // of piggybacking on a completed, no-longer-useful future forever.
-        let mut in_flight = state.in_flight.lock().expect("in_flight mutex poisoned");
-        for key in &claim_keys {
-            in_flight.remove(key);
-        }
     }
 
     for waiter in piggyback_waiters {
@@ -1005,6 +1003,23 @@ async fn fetch_coalesced(
     }
 
     Ok((resolved, claimed_usage))
+}
+
+/// Removes a request's claimed keys from an in-flight map when dropped, so a
+/// failed fetch or a client that disconnects mid-request never leaves a stale
+/// entry for later requests to piggyback on.
+struct ClaimCleanup<'a> {
+    map: &'a Mutex<HashMap<CacheKey, SharedFetch>>,
+    keys: &'a [CacheKey],
+}
+
+impl Drop for ClaimCleanup<'_> {
+    fn drop(&mut self) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        for key in self.keys {
+            map.remove(key);
+        }
+    }
 }
 
 /// The image-embedding counterpart to `fetch_coalesced`, coalescing against
@@ -1081,20 +1096,15 @@ async fn fetch_image_coalesced(
     let mut claimed_usage = ProviderUsage::default();
 
     if let Some(claim_fut) = own_claim {
-        let (vectors, usage) = claim_fut.await.map_err(AppError::Provider)?;
+        let cleanup = ClaimCleanup {
+            map: &state.image_in_flight,
+            keys: &claim_keys,
+        };
+        let result = claim_fut.await;
+        drop(cleanup);
+        let (vectors, usage) = result.map_err(AppError::Provider)?;
         resolved.extend(vectors.iter().map(|(k, v)| (*k, v.clone())));
         claimed_usage = usage;
-
-        // Remove our claimed keys now that they're resolved, so a later,
-        // genuinely new miss for the same key starts a fresh fetch instead
-        // of piggybacking on a completed, no-longer-useful future forever.
-        let mut image_in_flight = state
-            .image_in_flight
-            .lock()
-            .expect("image_in_flight mutex poisoned");
-        for key in &claim_keys {
-            image_in_flight.remove(key);
-        }
     }
 
     for waiter in piggyback_waiters {
@@ -2076,6 +2086,63 @@ mod tests {
             stats.misses, 3,
             "hit/miss accounting still reflects all three original positions"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_provider_call_is_not_remembered_and_the_next_request_retries() {
+        struct FlakyProvider {
+            calls: std::sync::atomic::AtomicUsize,
+        }
+
+        #[async_trait::async_trait]
+        impl EmbeddingProvider for FlakyProvider {
+            async fn embed_batch(
+                &self,
+                _api_key: &str,
+                _model: &str,
+                texts: &[String],
+            ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+                let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 0 {
+                    return Err(ProviderError("transient 429".into()));
+                }
+                Ok((vec![vec![1.0]; texts.len()], ProviderUsage::default()))
+            }
+
+            fn version(&self) -> &'static str {
+                "mock-v1"
+            }
+
+            fn cache_scope(&self, _model: &str) -> Result<String, ProviderError> {
+                Ok("mock-scope".to_string())
+            }
+        }
+
+        let state = state_with(MockStore::empty());
+        let provider = Arc::new(FlakyProvider {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let texts = vec!["same text".to_string()];
+        let run = || {
+            embed_batch(
+                &state,
+                EmbedRequest {
+                    provider: Arc::clone(&provider) as Arc<dyn EmbeddingProvider>,
+                    provider_name: "openai",
+                    api_key: "key",
+                    owner_id: OWNER_A,
+                    model: "m",
+                    texts: &texts,
+                },
+            )
+        };
+
+        assert!(run().await.is_err());
+        assert!(
+            run().await.is_ok(),
+            "a transient failure must not poison the key"
+        );
+        assert!(state.in_flight.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

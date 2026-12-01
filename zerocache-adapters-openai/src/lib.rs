@@ -87,8 +87,8 @@ impl EmbeddingProvider for OpenAiProvider {
         texts: &[String],
     ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
         let mut ordered = vec![Vec::new(); texts.len()];
-        let mut prompt_tokens = 0;
-        let mut total_tokens = 0;
+        let mut prompt_tokens = 0u32;
+        let mut total_tokens = 0u32;
 
         for (chunk_index, chunk) in texts.chunks(MAX_BATCH_SIZE).enumerate() {
             let base_index = chunk_index * MAX_BATCH_SIZE;
@@ -111,11 +111,25 @@ impl EmbeddingProvider for OpenAiProvider {
                 .await
                 .map_err(|e| ProviderError(e.to_string()))?;
 
+            if response.data.len() != chunk.len() {
+                return Err(ProviderError(format!(
+                    "provider returned {} embeddings for {} inputs",
+                    response.data.len(),
+                    chunk.len()
+                )));
+            }
+            let mut seen = vec![false; chunk.len()];
             for item in response.data {
+                if item.index >= chunk.len() || std::mem::replace(&mut seen[item.index], true) {
+                    return Err(ProviderError(format!(
+                        "provider returned a bad embedding index {}",
+                        item.index
+                    )));
+                }
                 ordered[base_index + item.index] = item.embedding;
             }
-            prompt_tokens += response.usage.prompt_tokens;
-            total_tokens += response.usage.total_tokens;
+            prompt_tokens = prompt_tokens.saturating_add(response.usage.prompt_tokens);
+            total_tokens = total_tokens.saturating_add(response.usage.total_tokens);
         }
 
         let usage = ProviderUsage {
@@ -320,6 +334,28 @@ mod tests {
             .await;
 
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn embed_batch_errors_instead_of_panicking_on_a_bad_index_or_missing_item() {
+        for body in [
+            r#"{"data":[{"embedding":[1.0],"index":5}],"usage":{"prompt_tokens":1,"total_tokens":1}}"#,
+            r#"{"data":[],"usage":{"prompt_tokens":1,"total_tokens":1}}"#,
+            r#"{"data":[{"embedding":[1.0],"index":0},{"embedding":[2.0],"index":0}],"usage":{"prompt_tokens":1,"total_tokens":1}}"#,
+        ] {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.method(POST).path("/v1/embeddings");
+                    then.status(200).body(body);
+                })
+                .await;
+            let provider = OpenAiProvider::new(server.base_url());
+            let result = provider
+                .embed_batch("k", "m", &["a".to_string(), "b".to_string()])
+                .await;
+            assert!(result.is_err(), "{body}");
+        }
     }
 
     #[tokio::test]
