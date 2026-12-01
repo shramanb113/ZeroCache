@@ -125,7 +125,6 @@ pub async fn start(db: &Db, spec: &MigrationSpec) -> Result<i64, MigrateError> {
         id_sql_type(&id_type.ok_or_else(|| {
             MigrateError::NotFound(format!("{schema}.{table}.{}", spec.id_column))
         })?)?;
-    let _ = table;
 
     let mut tx = pool.begin().await?;
     sqlx::query("create schema if not exists zerocache")
@@ -182,7 +181,6 @@ pub async fn start(db: &Db, spec: &MigrationSpec) -> Result<i64, MigrateError> {
     ))
     .execute(&mut *tx)
     .await?;
-    let _ = schema;
     tx.commit().await?;
     Ok(migration_id)
 }

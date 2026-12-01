@@ -188,3 +188,52 @@ async fn progress_is_reported_after_every_page() {
         .unwrap();
     assert_eq!(LAST_PROGRESS.load(std::sync::atomic::Ordering::SeqCst), 5);
 }
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn backfill_resumes_after_the_saved_checkpoint() {
+    let t = support::pg().await;
+    seed(&t, 5).await;
+    let id = start(&t.db, &spec()).await.unwrap();
+    t.db.execute("update zerocache.migrations set checkpoint_id = '3'")
+        .await
+        .unwrap();
+    let p = FakeProvider::default();
+
+    let r = backfill(&t.db, id, &p, "key", &BackfillOpts::default())
+        .await
+        .unwrap();
+
+    assert_eq!(r.rows_embedded, 2);
+    assert_eq!(p.texts(), 2);
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn backfill_refuses_names_that_were_edited_into_something_unsafe() {
+    let t = support::pg().await;
+    seed(&t, 2).await;
+    let id = start(&t.db, &spec()).await.unwrap();
+    t.db.execute("update zerocache.migrations set table_name = 'docs''; drop table docs; --'")
+        .await
+        .unwrap();
+
+    let err = backfill(
+        &t.db,
+        id,
+        &FakeProvider::default(),
+        "key",
+        &BackfillOpts::default(),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(err, zerocache_migrate::MigrateError::InvalidIdentifier(_)),
+        "{err}"
+    );
+    assert_eq!(
+        t.db.dump("select count(*)::text from docs").await.unwrap(),
+        vec!["2"]
+    );
+}

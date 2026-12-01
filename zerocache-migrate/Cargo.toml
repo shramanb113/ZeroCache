@@ -13,8 +13,8 @@ name = "zerocache"
 path = "src/main.rs"
 
 [dependencies]
-async-trait = "0.1"
 blake3 = "1"
+clap = { version = "4", features = ["derive", "env"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 zerocache-adapters-gemini = { path = "../zerocache-adapters-gemini" }
@@ -22,7 +22,6 @@ zerocache-adapters-mistral = { path = "../zerocache-adapters-mistral" }
 zerocache-adapters-openai = { path = "../zerocache-adapters-openai" }
 zerocache-core = { path = "../zerocache-core" }
 zerocache-ports = { path = "../zerocache-ports" }
-clap = { version = "4", features = ["derive", "env"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,4 +29,5 @@ thiserror = "2"
 walkdir = "2"
 
 [dev-dependencies]
+async-trait = "0.1"
 testcontainers = "0.27"

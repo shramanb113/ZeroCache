@@ -4,7 +4,7 @@ use sqlx::Row;
 use zerocache_core::{canonicalize_text, normalize_text};
 use zerocache_ports::EmbeddingProvider;
 
-use crate::migration::side_table;
+use crate::migration::{ident, side_table};
 use crate::{Db, MigrateError};
 
 #[derive(Clone, Debug)]
@@ -35,10 +35,7 @@ struct Job {
     new_model: String,
     new_dims: usize,
     new_type: String,
-}
-
-fn q(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', ""))
+    checkpoint: Option<String>,
 }
 
 pub fn source_hash(text: &str) -> Vec<u8> {
@@ -54,22 +51,31 @@ fn vector_literal(v: &[f32]) -> String {
 
 async fn load(db: &Db, id: i64) -> Result<Job, MigrateError> {
     let r = sqlx::query(
-        "select schema_name, table_name, id_column, text_column, new_model, new_dims, new_type \
+        "select schema_name, table_name, id_column, text_column, new_model, new_dims, new_type, checkpoint_id \
          from zerocache.migrations where id = $1",
     )
     .bind(id)
     .fetch_optional(db.pool())
     .await?
     .ok_or_else(|| MigrateError::NotFound(format!("migration {id}")))?;
-    Ok(Job {
+    let new_type: String = r.get(6);
+    if new_type != "vector" && new_type != "halfvec" {
+        return Err(MigrateError::InvalidIdentifier(new_type));
+    }
+    let job = Job {
         schema: r.get(0),
         table: r.get(1),
         id_column: r.get(2),
         text_column: r.get(3),
         new_model: r.get(4),
         new_dims: r.get::<i32, _>(5) as usize,
-        new_type: r.get(6),
-    })
+        new_type,
+        checkpoint: r.get(7),
+    };
+    for name in [&job.schema, &job.table, &job.id_column, &job.text_column] {
+        ident(name)?;
+    }
+    Ok(job)
 }
 
 pub async fn backfill(
@@ -80,13 +86,13 @@ pub async fn backfill(
     opts: &BackfillOpts,
 ) -> Result<BackfillReport, MigrateError> {
     let job = load(db, migration_id).await?;
-    let src = format!("{}.{}", q(&job.schema), q(&job.table));
-    let side = format!("zerocache.{}", q(&side_table(&job.table)));
-    let (idc, txtc) = (q(&job.id_column), q(&job.text_column));
-    let id_type: String = sqlx::query(&format!(
-        "select format_type(atttypid, null) from pg_attribute \
-         where attrelid = '{src}'::regclass and attname = $1"
-    ))
+    let src = format!("{}.{}", ident(&job.schema)?, ident(&job.table)?);
+    let side = format!("zerocache.{}", ident(&side_table(&job.table))?);
+    let (idc, txtc) = (ident(&job.id_column)?, ident(&job.text_column)?);
+    let id_type: String = sqlx::query(
+        "select format_type(atttypid, null) from pg_attribute          where attrelid = $1::regclass and attname = $2",
+    )
+    .bind(&src)
     .bind(&job.id_column)
     .fetch_one(db.pool())
     .await?
@@ -95,7 +101,7 @@ pub async fn backfill(
     let page_sql = format!(
         "select t.{idc}::text, t.{txtc} from {src} t \
          where t.{txtc} is not null \
-           and not exists (select 1 from {side} s where s.id = t.{idc}) \
+           and ($2::text is null or t.{idc} > $2::{id_type})            and not exists (select 1 from {side} s where s.id = t.{idc}) \
          order by t.{idc} limit $1"
     );
     let insert_sql = format!(
@@ -107,9 +113,11 @@ pub async fn backfill(
     );
 
     let mut report = BackfillReport::default();
+    let mut cursor = job.checkpoint.clone();
     loop {
         let rows = sqlx::query(&page_sql)
             .bind(opts.batch_size as i64)
+            .bind(&cursor)
             .fetch_all(db.pool())
             .await?;
         if rows.is_empty() {
@@ -167,6 +175,7 @@ pub async fn backfill(
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        cursor = Some(last);
         report.rows_embedded += page.len() as u64;
         if let Some(f) = opts.progress {
             f(report.rows_embedded);

@@ -1,6 +1,7 @@
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Row};
 
+use crate::migration::ident;
 use crate::MigrateError;
 
 #[derive(Clone)]
@@ -18,6 +19,7 @@ impl Db {
         &self.pool
     }
 
+    #[doc(hidden)]
     pub async fn execute(&self, sql: &str) -> Result<(), MigrateError> {
         sqlx::query(sql).execute(&self.pool).await?;
         Ok(())
@@ -62,17 +64,14 @@ impl Db {
     }
 
     pub async fn side_row_count(&self, side_table: &str) -> Result<i64, MigrateError> {
-        let sql = format!(
-            "select count(*) from zerocache.\"{}\"",
-            side_table.replace('"', "")
-        );
+        let sql = format!("select count(*) from zerocache.{}", ident(side_table)?);
         Ok(sqlx::query(&sql).fetch_one(&self.pool).await?.get(0))
     }
 
     pub async fn side_models(&self, side_table: &str) -> Result<Vec<String>, MigrateError> {
         let sql = format!(
-            "select distinct model from zerocache.\"{}\" order by 1",
-            side_table.replace('"', "")
+            "select distinct model from zerocache.{} order by 1",
+            ident(side_table)?
         );
         let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
         Ok(rows.iter().map(|r| r.get::<String, _>(0)).collect())
@@ -86,6 +85,7 @@ impl Db {
         Ok(row.get(0))
     }
 
+    #[doc(hidden)]
     pub async fn dump(&self, sql: &str) -> Result<Vec<String>, MigrateError> {
         let rows = sqlx::query(sql).fetch_all(&self.pool).await?;
         Ok(rows
