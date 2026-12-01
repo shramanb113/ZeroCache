@@ -200,7 +200,7 @@ impl ImageEmbeddingProvider for GeminiProvider {
                     .collect(),
             };
 
-            let response = self
+            let sent = self
                 .client
                 .post(format!(
                     "{}/v1beta/models/{model}:batchEmbedContents",
@@ -210,9 +210,9 @@ impl ImageEmbeddingProvider for GeminiProvider {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| ProviderError(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| ProviderError(e.to_string()))?
+                .map_err(|e| ProviderError(e.to_string()))?;
+            let response = checked(sent)
+                .await?
                 .json::<BatchEmbedResponse>()
                 .await
                 .map_err(|e| ProviderError(e.to_string()))?;

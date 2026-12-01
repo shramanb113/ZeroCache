@@ -66,12 +66,12 @@ impl<R: CloudRouter + 'static> EmbeddingProvider for CloudProvider<R> {
                 request = request.header(*name, value);
             }
 
-            let body = request
+            let sent = request
                 .send()
                 .await
-                .map_err(|e| ProviderError(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| ProviderError(e.to_string()))?
+                .map_err(|e| ProviderError(e.to_string()))?;
+            let body = checked(sent)
+                .await?
                 .bytes()
                 .await
                 .map_err(|e| ProviderError(e.to_string()))?;
@@ -114,6 +114,19 @@ impl<R: CloudRouter + 'static> EmbeddingProvider for CloudProvider<R> {
             resolved.endpoint_base, resolved.canonical, KIT_VERSION
         ))
     }
+}
+
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(zerocache_ports::upstream_error(
+        status.as_u16(),
+        status.canonical_reason().unwrap_or(""),
+        &body,
+    ))
 }
 
 #[cfg(test)]
@@ -277,6 +290,30 @@ mod tests {
         assert_eq!(mock.hits_async().await, 4);
         assert_eq!(vectors.len(), 4);
         assert_eq!(usage.prompt_tokens, 8);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_call_keeps_the_upstream_status_and_reason() {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(POST).path("/fake/m");
+                then.status(403)
+                    .json_body(serde_json::json!({ "message": "not allowed in this region" }));
+            })
+            .await;
+
+        let err = provider(server.base_url(), 10)
+            .embed_batch("key", "m", &["a".to_string()])
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.status_hint(), Some(403));
+        assert!(
+            err.to_string().contains("not allowed in this region"),
+            "{err}"
+        );
+        assert!(!err.to_string().contains("http://"), "{err}");
     }
 
     #[tokio::test]

@@ -50,7 +50,7 @@ impl EmbeddingProvider for HuggingFaceProvider {
         for chunk in texts.chunks(MAX_BATCH_SIZE) {
             let body = FeatureExtractionRequest { inputs: chunk };
 
-            let response: Vec<Vec<f32>> = self
+            let sent = self
                 .client
                 .post(format!(
                     "{}/models/{model}/pipeline/feature-extraction",
@@ -60,9 +60,9 @@ impl EmbeddingProvider for HuggingFaceProvider {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| ProviderError(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| ProviderError(e.to_string()))?
+                .map_err(|e| ProviderError(e.to_string()))?;
+            let response: Vec<Vec<f32>> = checked(sent)
+                .await?
                 .json()
                 .await
                 .map_err(|e| ProviderError(e.to_string()))?;
@@ -92,6 +92,19 @@ impl EmbeddingProvider for HuggingFaceProvider {
         // between two instances is which endpoint they talk to.
         Ok(self.base_url.clone())
     }
+}
+
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(zerocache_ports::upstream_error(
+        status.as_u16(),
+        status.canonical_reason().unwrap_or(""),
+        &body,
+    ))
 }
 
 #[cfg(test)]
@@ -146,7 +159,10 @@ mod tests {
             .embed_batch("bad-key", "some-model", &["x".to_string()])
             .await;
 
-        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert_eq!(err.status_hint(), Some(401));
+        assert!(err.to_string().contains("Invalid token"), "{err}");
+        assert!(!err.to_string().contains("http://"), "{err}");
     }
 
     #[tokio::test]
