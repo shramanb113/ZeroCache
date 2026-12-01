@@ -1,0 +1,26 @@
+name: scan-action
+
+# Runs the root action against this repo's own demo folder, so a broken action.yml shows up here.
+on:
+  pull_request:
+    paths: ["action.yml", ".github/workflows/scan-action.yml"]
+  push:
+    branches: [master]
+    paths: ["action.yml", ".github/workflows/scan-action.yml"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  scan:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          path: demo/llamaindex-python
+          version: v0.1.0

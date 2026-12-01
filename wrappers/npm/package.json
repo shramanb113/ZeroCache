@@ -1,0 +1,11 @@
+{
+  "name": "zerocache-scan",
+  "version": "0.1.0",
+  "description": "Find everything an embedding model change will touch in your code. Runs the ZeroCache scan with no install.",
+  "bin": { "zerocache-scan": "bin/zerocache-scan.js" },
+  "files": ["bin", "README.md"],
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/shramanb113/ZeroCache.git", "directory": "wrappers/npm" },
+  "keywords": ["embeddings", "pgvector", "migration", "openai", "rag"]
+}

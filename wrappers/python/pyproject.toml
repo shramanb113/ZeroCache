@@ -1,0 +1,21 @@
+[project]
+name = "zerocache-scan"
+version = "0.1.0"
+description = "Find everything an embedding model change will touch in your code. Runs the ZeroCache scan with no install."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+keywords = ["embeddings", "pgvector", "migration", "openai", "rag"]
+
+[project.urls]
+Homepage = "https://github.com/shramanb113/ZeroCache"
+
+[project.scripts]
+zerocache-scan = "zerocache_scan.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["zerocache_scan"]

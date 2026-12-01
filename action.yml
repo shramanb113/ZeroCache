@@ -1,0 +1,92 @@
+name: ZeroCache scan
+description: Finds everything an embedding model change will touch in your code, and comments on the pull request when it finds something.
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  path:
+    description: Folder to scan.
+    default: "."
+  comment:
+    description: "Comment the result on the pull request. Needs the pull-requests write permission."
+    default: "true"
+  fail-on-hazards:
+    description: Fail the job when the scan finds a hazard.
+    default: "false"
+  version:
+    description: ZeroCache release to use, like v0.1.0. Default is the latest.
+    default: latest
+  github-token:
+    description: Token used for the comment.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Get the scan tool
+      shell: bash
+      env:
+        WANT: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) triple=x86_64-unknown-linux-musl ;;
+          macOS-ARM64) triple=aarch64-apple-darwin ;;
+          *) echo "This action runs on Linux (x64) or macOS (arm64) runners. Got $RUNNER_OS-$RUNNER_ARCH." >&2; exit 1 ;;
+        esac
+        repo=shramanb113/ZeroCache
+        if [ "$WANT" = latest ]; then
+          WANT=$(basename "$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")")
+        fi
+        name="zerocache-$WANT-$triple"
+        url="https://github.com/$repo/releases/download/$WANT/$name.tar.gz"
+        dir="$RUNNER_TEMP/zerocache-scan"
+        mkdir -p "$dir"
+        curl -fsSL "$url" -o "$dir/a.tar.gz"
+        curl -fsSL "$url.sha256" -o "$dir/a.sha256"
+        want_sum=$(cut -d' ' -f1 "$dir/a.sha256")
+        got_sum=$(openssl dgst -sha256 "$dir/a.tar.gz" | awk '{print $NF}')
+        [ "$want_sum" = "$got_sum" ] || { echo "The download did not match its checksum." >&2; exit 1; }
+        tar -xzf "$dir/a.tar.gz" -C "$dir"
+        echo "ZC_BIN=$dir/$name/zerocache" >> "$GITHUB_ENV"
+
+    - name: Scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        out="$RUNNER_TEMP/zerocache-scan"
+        "$ZC_BIN" migrate scan "$SCAN_PATH" --format json > "$out/scan.json"
+        "$ZC_BIN" migrate scan "$SCAN_PATH" > "$out/scan.md"
+        cat "$out/scan.md" >> "$GITHUB_STEP_SUMMARY"
+        found=$(jq '(.findings | length) + (.hazards | length)' "$out/scan.json")
+        hazards=$(jq '.hazards | length' "$out/scan.json")
+        echo "ZC_FOUND=$found" >> "$GITHUB_ENV"
+        echo "ZC_HAZARDS=$hazards" >> "$GITHUB_ENV"
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event_name == 'pull_request' && env.ZC_FOUND != '0'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        marker='<!-- zerocache-scan -->'
+        body="$RUNNER_TEMP/zerocache-scan/comment.md"
+        { echo "$marker"; cat "$RUNNER_TEMP/zerocache-scan/scan.md"; echo; echo "_Scan by [ZeroCache](https://github.com/shramanb113/ZeroCache). It reads files only and changes nothing._"; } > "$body"
+        id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.body | contains(\"$marker\")) | .id" | head -1 || true)
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$body" > /dev/null
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$body" > /dev/null
+        fi || echo "Could not comment (a pull request from a fork has a read-only token). The result is in the job summary."
+
+    - name: Fail on hazards
+      if: inputs.fail-on-hazards == 'true' && env.ZC_HAZARDS != '0'
+      shell: bash
+      run: |
+        echo "The scan found $ZC_HAZARDS hazard(s). See the job summary." >&2
+        exit 1

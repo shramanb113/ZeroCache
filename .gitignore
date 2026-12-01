@@ -10,3 +10,6 @@
 /site/node_modules/
 /site/dist/
 /node_modules/
+__pycache__/
+*.pyc
+/wrappers/python/dist/

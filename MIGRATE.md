@@ -35,6 +35,28 @@ If the program dies mid-copy, nothing is lost or doubled in your database, and t
 - It deletes nothing unless you say so.
 - Missing data stops the switch. Search quality is only shown as advice, because a score from sample questions can be noisy.
 
+## Get the tool
+
+The quickest way to run the scan needs nothing installed first:
+
+```sh
+npx zerocache-scan ./your-app
+uvx zerocache-scan ./your-app
+```
+
+Both download the tool once and check it. To run any other step this way, start with `migrate`, like `npx zerocache-scan migrate plan --table docs ...`.
+
+To scan every pull request, add the action to a workflow. It runs on Linux and macOS runners and comments when it finds something. Give the job `pull-requests: write` so it can comment.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: shramanb113/ZeroCache@v0.1.0
+  with:
+    path: .
+```
+
+Or download the archive for your system from the [latest release](https://github.com/shramanb113/ZeroCache/releases/latest) and unpack it. It holds a file called `zerocache`. On Linux and macOS, run `chmod +x zerocache` once. On Windows, use `.\zerocache.exe` wherever this page says `./zerocache`. Building it yourself works too: `cargo build --release -p zerocache-migrate` puts it in `target/release/zerocache`.
+
 ## Start and copy
 
 Both commands are a practice run until you add `--yes`. Use the same table and model flags as `plan`.
@@ -43,8 +65,8 @@ Both commands are a practice run until you add `--yes`. Use the same table and m
 export ZEROCACHE_DATABASE_URL=postgres://user:password@host:5432/db
 export ZEROCACHE_API_KEY=your-embedding-provider-key
 
-cargo run -p zerocache-migrate -- migrate start    --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
-cargo run -p zerocache-migrate -- migrate backfill --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
+./zerocache migrate start    --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
+./zerocache migrate backfill --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
 ```
 
 You can stop `backfill` at any time and run it again. It skips rows that are done and picks up after the last saved point. Pick the provider with `--provider openai`, `gemini` or `mistral`.
@@ -57,7 +79,7 @@ It only reads your database and changes nothing. Give it the table and the two m
 
 ```sh
 export ZEROCACHE_DATABASE_URL=postgres://user:password@host:5432/db
-cargo run -p zerocache-migrate -- migrate plan --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072
+./zerocache migrate plan --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072
 ```
 
 It tells you how many rows and tokens, a rough cost and time, what your index will need to become, and any problem that would stop you, like a model too big for your index. It also prints the exact permissions a limited role needs. The built-in prices are only a starting point, so pass `--price-per-million` with your own.
@@ -65,8 +87,8 @@ It tells you how many rows and tokens, a rough cost and time, what your index wi
 ## Try the scan
 
 ```sh
-cargo run -p zerocache-migrate -- migrate scan ./your-app
-cargo run -p zerocache-migrate -- migrate scan ./your-app --format json
+./zerocache migrate scan ./your-app
+./zerocache migrate scan ./your-app --format json
 ```
 
 Each finding is marked `certain`, `likely` or `verify`. The scan looks for patterns in your files, so it can miss things or flag the wrong thing. Check the `verify` ones by hand.

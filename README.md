@@ -38,11 +38,23 @@ It only works inside its own corner of your database. It never edits your tables
 
 **Where this stands:** the scan works today. The other steps are being built, and I'll only post numbers once I've measured them.
 
-Try the scan on any project. It only reads files and changes nothing.
+Try the scan on any project. It only reads files and changes nothing. Pick whichever you already have:
 
 ```sh
-cargo run -p zerocache-migrate -- migrate scan ./your-app
+npx zerocache-scan ./your-app
+uvx zerocache-scan ./your-app
 ```
+
+The first run downloads the tool and checks it. After that it starts instantly.
+
+To check every pull request, add this to a workflow. It comments when a change touches an embedding model or a vector column:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: shramanb113/ZeroCache@v0.1.0
+```
+
+You can also grab the `zerocache` file from the [latest release](https://github.com/shramanb113/ZeroCache/releases/latest) and run `./zerocache migrate scan ./your-app`.
 
 It works for Postgres with pgvector, Supabase included.
 

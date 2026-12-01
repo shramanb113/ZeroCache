@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Run the scan with no install: `npx zerocache-scan ./app` or `uvx zerocache-scan ./app`. Both fetch the release binary and check its checksum.
+- A GitHub Action (`shramanb113/ZeroCache`) that scans pull requests and comments when it finds an embedding model or vector column.
+
 ## 0.1.0
 
 First tagged release. MIT licensed.
