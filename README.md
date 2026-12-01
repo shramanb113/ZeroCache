@@ -47,6 +47,10 @@ uvx zerocache-scan ./your-app
 
 The first run downloads the tool and checks it. After that it starts instantly.
 
+Here is what it prints for a small example app with a 1,536-number column and an HNSW index:
+
+![Scan output showing two hazards for a model switch](assets/scan-example.png)
+
 To check every pull request, add this to a workflow. It comments when a change touches an embedding model or a vector column:
 
 ```yaml
