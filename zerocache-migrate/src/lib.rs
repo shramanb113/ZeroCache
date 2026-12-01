@@ -2,9 +2,11 @@ mod backfill;
 mod db;
 mod error;
 mod migration;
+mod plan;
 pub mod scan;
 
 pub use backfill::{backfill, BackfillOpts, BackfillReport};
 pub use db::Db;
 pub use error::MigrateError;
 pub use migration::{start, MigrationSpec, VectorType};
+pub use plan::{plan, Plan, PlanOptions, Problem, Severity};

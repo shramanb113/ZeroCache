@@ -104,7 +104,8 @@ Anything that can talk to OpenAI or Claude works the same way, in any language. 
 | Live savings page | Works |
 | Scan your code for model-switch problems | Works |
 | Set up and copy your data to a new model (library, no command yet) | Works |
-| Plan, compare and switch | Being built |
+| Plan the cost, time and problems before you start | Works |
+| Compare and switch | Being built |
 | Python and TypeScript packages | Not planned. You don't need them |
 
 ## Read more

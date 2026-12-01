@@ -29,7 +29,7 @@ pub struct MigrationSpec {
     pub new_type: VectorType,
 }
 
-fn ident(s: &str) -> Result<String, MigrateError> {
+pub(crate) fn ident(s: &str) -> Result<String, MigrateError> {
     let ok = !s.is_empty()
         && s.len() <= 63
         && s.chars()

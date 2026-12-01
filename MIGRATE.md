@@ -15,7 +15,7 @@ Only at the very end, when you're sure, does it clean up the old data. It asks y
 | Step | What it does | Status |
 | --- | --- | --- |
 | `scan` | Reads your code and lists everything a model change will touch. | Works |
-| `plan` | Tells you the cost, the time, and any problems waiting for you. | Not built yet |
+| `plan` | Tells you the cost, the time, and any problems waiting for you. | Works |
 | `start` | Sets up its own separate area in your database. | Works |
 | `backfill` | Copies your data to the new model. Safe to stop and restart. | Works (library only, no command yet) |
 | `catchup` and `watch` | Picks up anything that changed while it was copying. | Not built yet |
@@ -34,6 +34,17 @@ If the program dies mid-copy, nothing is lost or doubled in your database, and t
 - The first run on a database is a practice run.
 - It deletes nothing unless you say so.
 - Missing data stops the switch. Search quality is only shown as advice, because a score from sample questions can be noisy.
+
+## Try the plan
+
+It only reads your database and changes nothing. Give it the table and the two models.
+
+```sh
+export ZEROCACHE_DATABASE_URL=postgres://user:password@host:5432/db
+cargo run -p zerocache-migrate -- migrate plan --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072
+```
+
+It tells you how many rows and tokens, a rough cost and time, what your index will need to become, and any problem that would stop you, like a model too big for your index. It also prints the exact permissions a limited role needs. The built-in prices are only a starting point, so pass `--price-per-million` with your own.
 
 ## Try the scan
 
