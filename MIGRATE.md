@@ -47,7 +47,9 @@ cargo run -p zerocache-migrate -- migrate start    --table docs --text-column co
 cargo run -p zerocache-migrate -- migrate backfill --table docs --text-column content --old-model text-embedding-3-small --new-model text-embedding-3-large --new-dims 3072 --yes
 ```
 
-You can stop `backfill` at any time and run it again. It skips rows that are done. Pick the provider with `--provider openai`, `gemini` or `mistral`.
+You can stop `backfill` at any time and run it again. It skips rows that are done and picks up after the last saved point. Pick the provider with `--provider openai`, `gemini` or `mistral`.
+
+It slows itself down to stay under your provider's limit. Set `--requests-per-minute` and `--tokens-per-minute` to match your plan. If the provider says "too many requests" or has a server error, it waits and tries again, up to 6 times, before it stops with an error. Run it again to continue.
 
 ## Try the plan
 

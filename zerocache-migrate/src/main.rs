@@ -67,6 +67,12 @@ enum MigrateAction {
         api_key: String,
         #[arg(long, default_value_t = 256)]
         batch_size: usize,
+        /// Stay under your provider's limit. Requests sent per minute.
+        #[arg(long, default_value_t = 3000)]
+        requests_per_minute: u32,
+        /// Stay under your provider's limit. Tokens sent per minute.
+        #[arg(long, default_value_t = 1_000_000)]
+        tokens_per_minute: u64,
         #[arg(long)]
         yes: bool,
     },
@@ -224,6 +230,8 @@ async fn main() -> ExitCode {
             base_url,
             api_key,
             batch_size,
+            requests_per_minute,
+            tokens_per_minute,
             yes,
         } => {
             let spec = target.spec();
@@ -259,6 +267,9 @@ Run again with --yes to start copying. It is safe to stop and run it again."
             let opts = BackfillOpts {
                 batch_size,
                 progress: Some(show_progress),
+                requests_per_minute,
+                tokens_per_minute,
+                ..BackfillOpts::default()
             };
             let provider = provider.build(base_url);
             match backfill(&db, id, provider.as_ref(), &api_key, &opts).await {

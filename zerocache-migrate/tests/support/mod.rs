@@ -51,6 +51,8 @@ pub struct FakeProvider {
     pub fail_after_texts: Option<usize>,
     pub calls: Arc<AtomicUsize>,
     pub crash_on_call: Option<usize>,
+    pub rate_limited_calls: usize,
+    pub attempts: Arc<AtomicUsize>,
 }
 
 impl FakeProvider {
@@ -67,6 +69,12 @@ impl EmbeddingProvider for FakeProvider {
         _model: &str,
         texts: &[String],
     ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt < self.rate_limited_calls {
+            return Err(ProviderError(
+                "HTTP status client error (429 Too Many Requests) for url (https://x)".into(),
+            ));
+        }
         if let Some(limit) = self.fail_after_texts {
             if self.texts() + texts.len() > limit {
                 return Err(ProviderError("injected failure".into()));

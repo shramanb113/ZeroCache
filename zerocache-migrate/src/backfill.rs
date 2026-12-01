@@ -2,15 +2,22 @@ use std::collections::HashMap;
 
 use sqlx::Row;
 use zerocache_core::{canonicalize_text, normalize_text};
-use zerocache_ports::EmbeddingProvider;
+use zerocache_ports::{EmbeddingProvider, ProviderError, ProviderUsage};
 
 use crate::migration::{ident, side_table};
+use crate::throttle::Throttle;
 use crate::{Db, MigrateError};
 
 #[derive(Clone, Debug)]
 pub struct BackfillOpts {
     pub batch_size: usize,
     pub progress: Option<fn(u64)>,
+    pub requests_per_minute: u32,
+    pub tokens_per_minute: u64,
+    /// Tries per page when the provider answers 429 or a server error.
+    pub max_attempts: u32,
+    /// First wait before a retry, doubled each time, with jitter.
+    pub retry_base_ms: u64,
 }
 
 impl Default for BackfillOpts {
@@ -18,6 +25,10 @@ impl Default for BackfillOpts {
         BackfillOpts {
             batch_size: 256,
             progress: None,
+            requests_per_minute: 3000,
+            tokens_per_minute: 1_000_000,
+            max_attempts: 6,
+            retry_base_ms: 1000,
         }
     }
 }
@@ -78,6 +89,34 @@ async fn load(db: &Db, id: i64) -> Result<Job, MigrateError> {
     Ok(job)
 }
 
+fn worth_retrying(e: &ProviderError) -> bool {
+    matches!(e.status_hint(), Some(429) | Some(500..=599))
+}
+
+async fn embed_with_retry(
+    provider: &dyn EmbeddingProvider,
+    api_key: &str,
+    model: &str,
+    texts: &[String],
+    opts: &BackfillOpts,
+) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match provider.embed_batch(api_key, model, texts).await {
+            Err(e) if worth_retrying(&e) && attempt < opts.max_attempts => {
+                let base = opts.retry_base_ms.saturating_mul(1 << (attempt - 1).min(6));
+                let jitter = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| u64::from(d.subsec_nanos()) % (base / 2 + 1))
+                    .unwrap_or(0);
+                tokio::time::sleep(std::time::Duration::from_millis(base + jitter)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 pub async fn backfill(
     db: &Db,
     migration_id: i64,
@@ -114,6 +153,7 @@ pub async fn backfill(
 
     let mut report = BackfillReport::default();
     let mut cursor = job.checkpoint.clone();
+    let mut throttle = Throttle::new(opts.requests_per_minute, opts.tokens_per_minute);
     loop {
         let rows = sqlx::query(&page_sql)
             .bind(opts.batch_size as i64)
@@ -134,10 +174,11 @@ pub async fn backfill(
                 unique.len() - 1
             });
         }
-        let (vectors, _usage) = provider
-            .embed_batch(api_key, &job.new_model, &unique)
+        let est_tokens = unique.iter().map(|t| t.len() as u64 / 4 + 1).sum();
+        throttle.acquire(est_tokens).await;
+        let (vectors, _usage) = embed_with_retry(provider, api_key, &job.new_model, &unique, opts)
             .await
-            .map_err(|e| MigrateError::Provider(e.0))?;
+            .map_err(|e| MigrateError::Provider(e.public_message()))?;
         if vectors.len() != unique.len() {
             return Err(MigrateError::CountMismatch {
                 expected: unique.len(),

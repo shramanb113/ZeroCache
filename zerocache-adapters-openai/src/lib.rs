@@ -103,16 +103,16 @@ impl EmbeddingProvider for OpenAiProvider {
                 input: chunk,
             };
 
-            let response = self
+            let sent = self
                 .client
                 .post(format!("{}/v1/embeddings", self.base_url))
                 .bearer_auth(api_key)
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| ProviderError(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| ProviderError(e.to_string()))?
+                .map_err(|e| ProviderError(e.to_string()))?;
+            let response = checked(sent)
+                .await?
                 .json::<EmbeddingsResponse>()
                 .await
                 .map_err(|e| ProviderError(e.to_string()))?;
@@ -276,6 +276,19 @@ impl StreamingChatCompletionProvider for OpenAiWireChatProvider {
     fn cache_scope(&self, _model: &str) -> Result<String, ProviderError> {
         Ok(self.url_prefix.clone())
     }
+}
+
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(zerocache_ports::upstream_error(
+        status.as_u16(),
+        status.canonical_reason().unwrap_or(""),
+        &body,
+    ))
 }
 
 #[cfg(test)]

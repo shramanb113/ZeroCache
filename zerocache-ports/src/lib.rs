@@ -42,6 +42,24 @@ impl ProviderError {
     }
 }
 
+/// Builds the error for a non-2xx upstream reply, keeping the status and a
+/// short, single-line piece of the upstream's own explanation.
+pub fn upstream_error(status: u16, reason: &str, body: &str) -> ProviderError {
+    let snippet: String = body
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(300)
+        .collect();
+    let head = format!("HTTP status error ({status} {reason})");
+    ProviderError(if snippet.is_empty() {
+        head
+    } else {
+        format!("{head}: {snippet}")
+    })
+}
+
 impl fmt::Display for ProviderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "provider error: {}", self.public_message())
@@ -587,6 +605,20 @@ mod provider_error_tests {
             ProviderError("connection refused".into()).status_hint(),
             None
         );
+    }
+
+    #[test]
+    fn an_upstream_reply_keeps_its_status_and_a_short_reason() {
+        let e = super::upstream_error(
+            400,
+            "Bad Request",
+            "{\n  \"error\": \"API key not valid.\"\n}",
+        );
+        assert_eq!(e.status_hint(), Some(400));
+        assert!(e.to_string().contains("API key not valid."), "{e}");
+        assert!(!e.to_string().contains('\n'));
+        let long = super::upstream_error(500, "x", &"a".repeat(5000));
+        assert!(long.0.len() < 400);
     }
 
     #[test]

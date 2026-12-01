@@ -182,6 +182,7 @@ async fn progress_is_reported_after_every_page() {
     let opts = BackfillOpts {
         batch_size: 2,
         progress: Some(remember),
+        ..Default::default()
     };
     backfill(&t.db, id, &FakeProvider::default(), "key", &opts)
         .await
@@ -236,4 +237,63 @@ async fn backfill_refuses_names_that_were_edited_into_something_unsafe() {
         t.db.dump("select count(*)::text from docs").await.unwrap(),
         vec!["2"]
     );
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn rate_limited_calls_are_retried_and_each_text_is_still_paid_for_once() {
+    let t = support::pg().await;
+    seed(&t, 5).await;
+    let id = start(&t.db, &spec()).await.unwrap();
+    let p = FakeProvider {
+        rate_limited_calls: 2,
+        ..Default::default()
+    };
+
+    let r = backfill(
+        &t.db,
+        id,
+        &p,
+        "key",
+        &BackfillOpts {
+            batch_size: 5,
+            retry_base_ms: 1,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(r.rows_embedded, 5);
+    assert_eq!(p.texts(), 5);
+    assert_eq!(p.attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+#[ignore = "needs Docker"]
+async fn a_provider_that_keeps_refusing_ends_the_run_with_an_error() {
+    let t = support::pg().await;
+    seed(&t, 3).await;
+    let id = start(&t.db, &spec()).await.unwrap();
+    let p = FakeProvider {
+        rate_limited_calls: 100,
+        ..Default::default()
+    };
+
+    let err = backfill(
+        &t.db,
+        id,
+        &p,
+        "key",
+        &BackfillOpts {
+            retry_base_ms: 1,
+            max_attempts: 3,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(err, zerocache_migrate::MigrateError::Provider(_)));
+    assert_eq!(p.attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
 }

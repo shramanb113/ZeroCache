@@ -99,7 +99,7 @@ impl EmbeddingProvider for GeminiProvider {
                     .collect(),
             };
 
-            let response = self
+            let sent = self
                 .client
                 .post(format!(
                     "{}/v1beta/models/{model}:batchEmbedContents",
@@ -109,9 +109,9 @@ impl EmbeddingProvider for GeminiProvider {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| ProviderError(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| ProviderError(e.to_string()))?
+                .map_err(|e| ProviderError(e.to_string()))?;
+            let response = checked(sent)
+                .await?
                 .json::<BatchEmbedResponse>()
                 .await
                 .map_err(|e| ProviderError(e.to_string()))?;
@@ -240,6 +240,19 @@ impl ImageEmbeddingProvider for GeminiProvider {
         // between two instances is which endpoint they talk to.
         Ok(self.base_url.clone())
     }
+}
+
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ProviderError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(zerocache_ports::upstream_error(
+        status.as_u16(),
+        status.canonical_reason().unwrap_or(""),
+        &body,
+    ))
 }
 
 #[cfg(test)]

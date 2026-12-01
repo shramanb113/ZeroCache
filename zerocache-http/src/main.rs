@@ -482,6 +482,13 @@ fn inputs_within_limit(n: usize) -> Result<(), (StatusCode, Json<ErrorResponse>)
 /// What the caller sees for a failed upstream call: a rejected key, a rate
 /// limit or a bad request keep their meaning, anything else is a gateway error.
 fn provider_status(e: &zerocache_ports::ProviderError) -> StatusCode {
+    let text = e.0.to_ascii_lowercase();
+    if text.contains("api key not valid")
+        || text.contains("api_key_invalid")
+        || text.contains("incorrect api key")
+    {
+        return StatusCode::UNAUTHORIZED;
+    }
     match e.status_hint() {
         Some(401 | 403) => StatusCode::UNAUTHORIZED,
         Some(429) => StatusCode::TOO_MANY_REQUESTS,

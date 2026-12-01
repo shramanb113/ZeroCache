@@ -4,6 +4,7 @@ mod error;
 mod migration;
 mod plan;
 pub mod scan;
+mod throttle;
 
 pub use backfill::{backfill, BackfillOpts, BackfillReport};
 pub use db::Db;

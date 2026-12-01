@@ -2448,10 +2448,11 @@ mod tests {
 
     #[tokio::test]
     async fn run_store_task_reports_a_panic_as_a_store_error_not_a_timeout() {
-        let out: Result<(), AppError> = run_store_task_with_timeout(Duration::from_secs(30), || {
-            panic!("simulated store task panic");
-        })
-        .await;
+        let out: Result<(), AppError> =
+            run_store_task_with_timeout(Duration::from_secs(30), || {
+                panic!("simulated store task panic");
+            })
+            .await;
         match out {
             Err(AppError::Store(e)) => assert!(e.0.contains("panicked"), "{}", e.0),
             other => panic!("expected a store error, got {other:?}"),

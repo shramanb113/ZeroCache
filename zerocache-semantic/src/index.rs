@@ -167,7 +167,9 @@ mod tests {
         idx.insert(SCOPE_A, &v, COARSE, key(10));
         idx.insert(SCOPE_A, &v, COARSE, key(10));
         assert_eq!(idx.len(SCOPE_A), 1);
-        let hit = idx.search(SCOPE_A, &v, COARSE, 0.97).expect("still searchable");
+        let hit = idx
+            .search(SCOPE_A, &v, COARSE, 0.97)
+            .expect("still searchable");
         assert_eq!(hit.exact_key, key(10));
     }
 
