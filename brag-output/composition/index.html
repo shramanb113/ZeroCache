@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/vendor/gsap.min.js"></script>
+    <script src="assets/data/rms.js"></script>
+    <style>
+      @font-face { font-family: "Plex Sans"; font-weight: 400; src: url("assets/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex Sans"; font-weight: 500; src: url("assets/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex Sans"; font-weight: 700; src: url("assets/fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex Mono"; font-weight: 400; src: url("assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex Mono"; font-weight: 500; src: url("assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+      @font-face { font-family: "Plex Mono"; font-weight: 700; src: url("assets/fonts/ibm-plex-mono-latin-700-normal.woff2") format("woff2"); }
+
+      :root {
+        --ink: #100f0d;
+        --surface: #18160f;
+        --paper: #f2eee6;
+        --muted: #8a8578;
+        --rust: #c4622f;
+        --hit: #3fa372;
+        --miss: #b8842e;
+        --sans: "Plex Sans", system-ui, sans-serif;
+        --mono: "Plex Mono", ui-monospace, monospace;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--ink); }
+
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        color: var(--paper);
+        font-family: var(--sans);
+        background:
+          radial-gradient(circle at 1px 1px, rgba(242, 238, 230, 0.05) 1px, transparent 0) 0 0 / 26px 26px,
+          var(--ink);
+      }
+      #glow {
+        position: absolute; inset: 0; z-index: 0; opacity: 0.12;
+        background: radial-gradient(ellipse 55% 50% at 18% 16%, rgba(196, 98, 47, 0.9), transparent 70%);
+      }
+      .scene { position: absolute; inset: 0; z-index: 1; }
+      .in { opacity: 0; }
+
+      .eyebrow {
+        position: absolute; left: 160px; top: 96px;
+        font-family: var(--mono); font-size: 26px; font-weight: 500;
+        letter-spacing: 0.14em; color: var(--rust);
+      }
+      .amber { color: var(--miss); }
+      .green { color: var(--hit); }
+      .muted { color: var(--muted); }
+
+      /* ---------- Scene 1 ---------- */
+      #s1-h {
+        position: absolute; left: 160px; top: 370px; width: 940px;
+        font-size: 112px; line-height: 1.04; font-weight: 700; letter-spacing: -0.02em;
+      }
+      #receipt {
+        position: absolute; left: 1150px; top: 400px; width: 610px;
+        background: var(--surface); border: 1px solid var(--muted); border-radius: 6px;
+        padding: 28px 36px 20px;
+      }
+      #receipt .rhead {
+        font-family: var(--mono); font-size: 22px; letter-spacing: 0.12em; color: var(--muted);
+        padding-bottom: 18px; border-bottom: 1px dashed var(--muted); margin-bottom: 8px;
+      }
+      #receipt .lrow {
+        display: flex; justify-content: space-between; align-items: baseline;
+        font-family: var(--mono); font-size: 40px; font-weight: 500;
+        padding: 18px 0; border-bottom: 1px dashed rgba(138, 133, 120, 0.5);
+      }
+      #receipt .lrow:last-child { border-bottom: 0; }
+
+      /* ---------- Scene 2 ---------- */
+      #s2-label { position: absolute; left: 160px; top: 215px; font-size: 60px; font-weight: 500; color: var(--muted); }
+      #s2-amt {
+        position: absolute; left: 140px; top: 350px;
+        font-family: var(--mono); font-weight: 700; font-size: 440px; line-height: 1; letter-spacing: -0.04em;
+        color: var(--hit);
+      }
+      #s2-sub { position: absolute; left: 160px; top: 860px; font-size: 64px; font-weight: 700; letter-spacing: -0.01em; }
+
+      /* ---------- Scene 3 ---------- */
+      .panel {
+        position: absolute; top: 160px; width: 830px; height: 820px;
+        background: var(--surface); border: 1px solid var(--muted); border-radius: 6px;
+        padding: 30px 40px;
+      }
+      #pl { left: 90px; }
+      #pr { left: 1000px; }
+      .phead { font-family: var(--mono); font-size: 34px; font-weight: 700; }
+      .psub { font-family: var(--mono); font-size: 22px; color: var(--muted); margin-top: 4px; padding-bottom: 18px; border-bottom: 1px solid rgba(138, 133, 120, 0.5); }
+      .rows { margin-top: 10px; }
+      .row {
+        position: relative; display: grid; grid-template-columns: 84px 200px 56px 1fr; align-items: center;
+        height: 67px; font-family: var(--mono); font-size: 28px; border-radius: 3px;
+      }
+      .row .n { color: var(--rust); font-weight: 500; }
+      .row .name { font-weight: 700; }
+      .row .det { color: var(--muted); font-size: 23px; }
+      .row .wash { position: absolute; inset: 0; background: rgba(63, 163, 114, 0.16); border-radius: 3px; opacity: 0; }
+      .g { position: relative; width: 32px; height: 32px; }
+      .g > * { position: absolute; left: 0; top: 0; }
+      .g .pend { left: 12px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+      .g .run { left: 6px; top: 6px; width: 20px; height: 20px; border-radius: 50%; background: var(--rust); opacity: 0; }
+      .g svg { width: 32px; height: 32px; opacity: 0; }
+      .pfoot { position: absolute; left: 40px; right: 40px; bottom: 26px; border-top: 1px solid rgba(138, 133, 120, 0.5); padding-top: 18px; }
+      .time { font-family: var(--mono); font-size: 84px; font-weight: 700; line-height: 1.05; letter-spacing: -0.03em; }
+      .time small { font-size: 22px; font-weight: 500; letter-spacing: 0.06em; color: var(--muted); margin-left: 14px; }
+      .lline { font-family: var(--mono); font-size: 29px; font-weight: 500; margin-top: 4px; }
+      .lsub { font-family: var(--mono); font-size: 23px; color: var(--muted); margin-top: 4px; }
+      #s3-eyebrow { top: 60px; left: 90px; }
+
+      /* ---------- Scene 4 ---------- */
+      .card {
+        position: absolute; top: 330px; width: 540px; height: 470px;
+        background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; padding: 40px 44px;
+      }
+      .card .big { font-family: var(--mono); font-weight: 700; font-size: 104px; letter-spacing: -0.04em; line-height: 1.05; color: var(--hit); }
+      .card .lab { font-size: 38px; font-weight: 500; line-height: 1.25; margin-top: 30px; }
+      #c1 { left: 120px; } #c2 { left: 690px; } #c3 { left: 1260px; }
+      #s4-note { position: absolute; left: 120px; top: 850px; font-family: var(--mono); font-size: 26px; color: var(--muted); }
+
+      /* ---------- Scene 5 ---------- */
+      #s5-name {
+        position: absolute; left: 0; width: 1920px; top: 300px; text-align: center;
+        font-size: 206px; font-weight: 700; letter-spacing: -0.03em; line-height: 1;
+      }
+      #s5-hash {
+        position: absolute; left: 0; width: 1920px; top: 540px; text-align: center;
+        font-family: var(--mono); font-size: 25px; letter-spacing: 0.02em; color: var(--paper);
+      }
+      #s5-hash b { color: var(--rust); font-weight: 500; margin-right: 12px; }
+      #s5-tag { position: absolute; left: 0; width: 1920px; top: 650px; text-align: center; font-size: 62px; font-weight: 500; }
+      #s5-url { position: absolute; left: 0; width: 1920px; top: 770px; text-align: center; font-family: var(--mono); font-size: 38px; color: var(--rust); }
+      #s5-foot { position: absolute; left: 0; width: 1920px; top: 860px; text-align: center; font-size: 30px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="22.5" data-width="1920" data-height="1080">
+      <div id="glow" class="clip" data-start="0" data-duration="22.5" data-track-index="0"></div>
+
+      <!-- Scene 1: the receipt (hook) 0.0 - 3.7 -->
+      <section id="s1" class="scene clip" data-start="0" data-duration="3.7" data-track-index="1">
+        <div class="eyebrow in" id="s1-eyebrow">ZEROCACHE · SERIES A · CONFIDENTIAL</div>
+        <h1 class="in" id="s1-h">Every CI run<br />re-pays for<br />the last one.</h1>
+        <div id="receipt" class="in">
+          <div class="rhead">RECEIPT · AGENT PIPELINE</div>
+          <div class="lrow in"><span>CI run #1</span><span class="amber">$0.0874</span></div>
+          <div class="lrow in"><span>CI run #2</span><span class="amber">$0.0874</span></div>
+          <div class="lrow in"><span>CI run #3</span><span class="amber">$0.0874</span></div>
+        </div>
+      </section>
+
+      <!-- Scene 2: the ask 3.7 - 7.3 -->
+      <section id="s2" class="scene clip" data-start="3.7" data-duration="3.6" data-track-index="2">
+        <div class="eyebrow in" id="s2-eyebrow">§ 02 · THE ASK</div>
+        <div class="in" id="s2-label">Series A. The ask:</div>
+        <div class="in" id="s2-amt">$0.00</div>
+        <div class="in" id="s2-sub">Every run after the first is free.</div>
+      </section>
+
+      <!-- Scene 3: traction 7.3 - 13.1 -->
+      <section id="s3" class="scene clip" data-start="7.3" data-duration="5.8" data-track-index="3">
+        <div class="eyebrow in" id="s3-eyebrow">§ 03 · TRACTION</div>
+        <div class="panel in" id="pl">
+          <div class="phead amber">CI run 1 — cold</div>
+          <div class="psub">same task · real API calls</div>
+          <div class="rows" id="rows-l"></div>
+          <div class="pfoot">
+            <div class="time amber"><span id="clock">0.0 s</span><small id="sped">sped up</small></div>
+            <div class="lline amber in" id="ll-l">11 upstream calls · $0.0874</div>
+            <div class="lsub in" id="ls-l">29,327 tokens billed</div>
+          </div>
+        </div>
+        <div class="panel in" id="pr">
+          <div class="phead green">CI run 2 — cached</div>
+          <div class="psub">same task · identical requests</div>
+          <div class="rows" id="rows-r"></div>
+          <div class="pfoot">
+            <div class="time green in" id="t-r">1.7 s</div>
+            <div class="lline green in" id="ll-r">0 upstream calls · $0.0000</div>
+            <div class="lsub in" id="ls-r">15 of 15 calls from cache</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scene 4: unit economics 13.1 - 17.9 -->
+      <section id="s4" class="scene clip" data-start="13.1" data-duration="4.8" data-track-index="4">
+        <div class="eyebrow in" id="s4-eyebrow">§ 04 · UNIT ECONOMICS</div>
+        <div class="card in" id="c1"><div class="big" id="n1">0</div><div class="lab">tokens not billed on run 2</div></div>
+        <div class="card in" id="c2"><div class="big" id="n2">0×</div><div class="lab">faster<br /><span class="muted">49.1 s vs 1.7 s</span></div></div>
+        <div class="card in" id="c3"><div class="big" id="n3">$0.0874</div><div class="lab">avg cost per run<br /><span class="muted">if CI runs it 300×/wk</span></div></div>
+        <div class="in" id="s4-note">assumes 300 runs/wk. your CI, your number.</div>
+      </section>
+
+      <!-- Scene 5: closing slide 17.9 - 22.5 -->
+      <section id="s5" class="scene clip" data-start="17.9" data-duration="4.6" data-track-index="5">
+        <div class="in" id="s5-name">ZEROCACHE</div>
+        <div class="in" id="s5-hash"><b>CacheKey</b><span id="hashval"></span></div>
+        <div class="in" id="s5-tag">Self-hosted. One base_url swap.</div>
+        <div class="in" id="s5-url">github.com/shramanb113/ZeroCache</div>
+        <div class="in" id="s5-foot">Parody deck. Numbers are real.</div>
+      </section>
+
+      <!-- Audio -->
+      <audio id="bed" data-start="0" data-duration="22.5" data-track-index="10" data-volume="0.5" src="assets/music/techno-bed.mp3"></audio>
+      <audio id="sfx-t1" data-start="1.58" data-duration="0.02" data-track-index="11" data-volume="0.35" src="assets/sfx/click_003.ogg"></audio>
+      <audio id="sfx-t2" data-start="2.10" data-duration="0.02" data-track-index="12" data-volume="0.35" src="assets/sfx/click_003.ogg"></audio>
+      <audio id="sfx-t3" data-start="2.63" data-duration="0.02" data-track-index="13" data-volume="0.35" src="assets/sfx/click_003.ogg"></audio>
+      <audio id="sfx-ask" data-start="5.72" data-duration="0.19" data-track-index="14" data-volume="0.7" src="assets/sfx/impactSoft_medium_001.ogg"></audio>
+      <audio id="sfx-snap" data-start="9.48" data-duration="0.02" data-track-index="15" data-volume="0.6" src="assets/sfx/click_002.ogg"></audio>
+      <audio id="sfx-c1" data-start="13.16" data-duration="0.06" data-track-index="16" data-volume="0.45" src="assets/sfx/click2.ogg"></audio>
+      <audio id="sfx-c3" data-start="15.26" data-duration="0.06" data-track-index="17" data-volume="0.45" src="assets/sfx/click2.ogg"></audio>
+      <audio id="sfx-logo" data-start="17.85" data-duration="1.48" data-track-index="18" data-volume="0.6" src="assets/sfx/impactBell_heavy_000.ogg"></audio>
+    </div>
+
+    <script>
+      // ---- static row build (deterministic) ----
+      const STAGES = [
+        ["§01", "retrieve", "embed repo chunks"],
+        ["§02", "plan", "architect writes plan"],
+        ["§03", "brief", "3 workers, 1 request"],
+        ["§04", "implement", "4 files, in parallel"],
+        ["§05", "review", "reviewer reads diff"],
+        ["§06", "repair", "fixer applies notes"],
+        ["§07", "verify", "node --test"],
+      ];
+      const BOLT = '<svg viewBox="0 0 24 24"><polygon points="13,2 4,13.5 11,13.5 10,22 20,10 13,10 13,2" fill="#3fa372"/></svg>';
+      const CHECK = '<svg viewBox="0 0 24 24"><polyline points="4,12.5 9.5,18 20,6.5" fill="none" stroke="#3fa372" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      function buildRows(id, doneSvg) {
+        document.getElementById(id).innerHTML = STAGES.map(
+          (s, i) =>
+            '<div class="row" data-i="' + i + '"><div class="wash"></div>' +
+            '<span class="n">' + s[0] + '</span><span class="name">' + s[1] + '</span>' +
+            '<span class="g"><i class="pend"></i><i class="run"></i>' + doneSvg + '</span>' +
+            '<span class="det">' + s[2] + '</span></div>'
+        ).join("");
+      }
+      buildRows("rows-l", CHECK);
+      buildRows("rows-r", BOLT);
+
+      const HEX = "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9064";
+      const CHARS = "0123456789abcdef";
+      function hashAt(p) {
+        const resolved = Math.floor(p * HEX.length);
+        const step = Math.floor(p * 18);
+        let out = HEX.slice(0, resolved);
+        for (let i = resolved; i < HEX.length; i++) out += CHARS[(i * 7 + step * 13 + (i % 5) * 3) % 16];
+        return out;
+      }
+
+      // ---- timeline ----
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      const E = "power3.out";
+      const rise = (sel, t, y = 24, d = 0.45) =>
+        tl.fromTo(sel, { opacity: 0, y }, { opacity: 1, y: 0, duration: d, ease: E }, t);
+
+      // Scene 1 (0.0 - 3.7)
+      rise("#s1-eyebrow", 0.1, 10, 0.4);
+      rise("#s1-h", 0.25, 30, 0.5);
+      tl.fromTo("#receipt", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.45, ease: E }, 1.15);
+      // beat-grid: ledger rows 1.60 / 2.12 / 2.65
+      const rows1 = document.querySelectorAll("#receipt .lrow");
+      [1.6, 2.12, 2.65].forEach((t, i) => tl.fromTo(rows1[i], { opacity: 0, y: -10 }, { opacity: 1, y: 0, duration: 0.25, ease: E, immediateRender: false }, t));
+
+      // Scene 2 (3.7 - 7.3)
+      rise("#s2-eyebrow", 3.8, 10, 0.4);
+      rise("#s2-label", 3.9, 20, 0.45);
+      rise("#s2-sub", 4.3, 20, 0.45);
+      // beat-locked: 5.80s — the $0.00 slam
+      tl.fromTo("#s2-amt", { opacity: 0, scale: 1.12, y: 10, transformOrigin: "0% 0%" }, { opacity: 1, scale: 1, y: 0, duration: 0.3, ease: "power4.out" }, 5.8);
+
+      // Scene 3 (7.3 - 13.1)
+      rise("#s3-eyebrow", 7.35, 8, 0.35);
+      tl.fromTo("#pl", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.45, ease: E }, 7.3);
+      tl.fromTo("#pr", { opacity: 0, y: 24 }, { opacity: 0.5, y: 0, duration: 0.45, ease: E }, 7.35);
+      const rl = document.querySelectorAll("#rows-l .row");
+      const rr = document.querySelectorAll("#rows-r .row");
+      rl.forEach((row, i) => {
+        const t = 7.6 + i * 0.25;
+        tl.set(row.querySelector(".pend"), { opacity: 0 }, t);
+        tl.set(row.querySelector(".run"), { opacity: 1 }, t);
+        tl.set(row.querySelector(".run"), { opacity: 0 }, t + 0.2);
+        tl.fromTo(row.querySelector("svg"), { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.15, ease: E }, t + 0.2);
+      });
+      const clock = { v: 0 };
+      tl.to(clock, { v: 49.1, duration: 1.7, ease: "power1.out", onUpdate: () => { document.getElementById("clock").textContent = clock.v.toFixed(1) + " s"; } }, 7.6);
+      rise("#ll-l", 9.3, 12, 0.35);
+      rise("#ls-l", 9.4, 12, 0.35);
+      // beat-locked: 9.50s — run 2 snaps to cache hits
+      tl.to("#pr", { opacity: 1, duration: 0.15, ease: "none" }, 9.5);
+      rr.forEach((row, i) => {
+        const t = 9.5 + i * 0.035;
+        tl.set(row.querySelector(".pend"), { opacity: 0 }, t);
+        tl.fromTo(row.querySelector("svg"), { opacity: 0, scale: 1.7 }, { opacity: 1, scale: 1, duration: 0.18, ease: "power4.out" }, t);
+        tl.fromTo(row.querySelector(".wash"), { opacity: 1 }, { opacity: 0, duration: 0.5, ease: "power2.out" }, t);
+      });
+      rise("#t-r", 9.8, 14, 0.4);
+      rise("#ll-r", 10.05, 12, 0.35);
+      rise("#ls-r", 10.15, 12, 0.35);
+
+      // Scene 4 (13.1 - 17.9)
+      rise("#s4-eyebrow", 13.15, 8, 0.35);
+      const counts = [
+        { id: "#c1", t: 13.18, n: "#n1", f: (p) => Math.round(p * 35186).toLocaleString("en-US") },
+        { id: "#c2", t: 14.22, n: "#n2", f: (p) => Math.round(p * 29) + "×" },
+        { id: "#c3", t: 15.28, n: "#n3", f: (p) => "$" + (0.0874 - (0.0874 - 0.0003) * p).toFixed(4) },
+      ]; // beat-grid: cards at 13.18 / 14.22 / 15.28 (every other beat, text)
+      counts.forEach((c) => {
+        tl.fromTo(c.id, { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.4, ease: E }, c.t);
+        const o = { p: 0 };
+        tl.to(o, { p: 1, duration: 0.8, ease: "power2.out", onUpdate: () => { document.querySelector(c.n).textContent = c.f(o.p); } }, c.t);
+      });
+      rise("#s4-note", 15.75, 10, 0.4);
+
+      // Scene 5 (17.9 - 22.5)
+      // beat-locked: 17.91s — wordmark slam
+      tl.fromTo("#s5-name", { opacity: 0, scale: 1.08, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power4.out" }, 17.91);
+      tl.fromTo("#s5-hash", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: E }, 18.25);
+      const hp = { p: 0 };
+      tl.to(hp, { p: 1, duration: 0.9, ease: "none", onUpdate: () => { document.getElementById("hashval").textContent = hashAt(hp.p); } }, 18.3);
+      rise("#s5-tag", 19.0, 20, 0.45);
+      rise("#s5-url", 20.2, 14, 0.4);
+      rise("#s5-foot", 20.5, 14, 0.4);
+
+      // Subtle audio-reactive glow: per-frame RMS of the music bed
+      const glow = { t: 0 };
+      tl.to(glow, {
+        t: 22.5, duration: 22.5, ease: "none",
+        onUpdate: () => {
+          const i = Math.min(window.__RMS.length - 1, Math.floor(glow.t / window.__RMS_DT));
+          document.getElementById("glow").style.opacity = (0.09 + 0.14 * window.__RMS[i]).toFixed(3);
+        },
+      }, 0);
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

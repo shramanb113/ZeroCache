@@ -1,0 +1,1 @@
+Series A pitch, the ask: $0.00. Our multi-agent pipeline costs $0.0874 the first time CI runs it and $0.0000 every run after: 15 of 15 calls served from Zerocache, 35,186 tokens not billed, 49 s down to 1.7 s. Parody deck, real numbers. github.com/shramanb113/ZeroCache
