@@ -103,7 +103,8 @@ Anything that can talk to OpenAI or Claude works the same way, in any language. 
 | Cache for chat, Claude and embeddings | Works |
 | Live savings page | Works |
 | Scan your code for model-switch problems | Works |
-| Plan, copy, compare and switch | Being built |
+| Set up and copy your data to a new model (library, no command yet) | Works |
+| Plan, compare and switch | Being built |
 | Python and TypeScript packages | Not planned. You don't need them |
 
 ## Read more

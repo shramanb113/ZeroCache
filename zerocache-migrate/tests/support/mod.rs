@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use std::time::Duration;
 
 use testcontainers::core::{IntoContainerPort, WaitFor};
@@ -37,4 +38,57 @@ pub async fn pg() -> TestPg {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     panic!("postgres never became ready");
+}
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use zerocache_ports::{EmbeddingProvider, ProviderError, ProviderUsage};
+
+#[derive(Clone, Default)]
+pub struct FakeProvider {
+    pub texts_embedded: Arc<AtomicUsize>,
+    pub fail_after_texts: Option<usize>,
+    pub calls: Arc<AtomicUsize>,
+    pub crash_on_call: Option<usize>,
+}
+
+impl FakeProvider {
+    pub fn texts(&self) -> usize {
+        self.texts_embedded.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl EmbeddingProvider for FakeProvider {
+    async fn embed_batch(
+        &self,
+        _api_key: &str,
+        _model: &str,
+        texts: &[String],
+    ) -> Result<(Vec<Vec<f32>>, ProviderUsage), ProviderError> {
+        if let Some(limit) = self.fail_after_texts {
+            if self.texts() + texts.len() > limit {
+                return Err(ProviderError("injected failure".into()));
+            }
+        }
+        self.texts_embedded.fetch_add(texts.len(), Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.crash_on_call == Some(call) {
+            return Err(ProviderError("crashed after the provider was paid".into()));
+        }
+        let vecs = texts
+            .iter()
+            .map(|t| (0..8).map(|i| (t.len() + i) as f32).collect())
+            .collect();
+        Ok((vecs, ProviderUsage::default()))
+    }
+
+    fn version(&self) -> &'static str {
+        "fake"
+    }
+
+    fn cache_scope(&self, _model: &str) -> Result<String, ProviderError> {
+        Ok("fake".into())
+    }
 }

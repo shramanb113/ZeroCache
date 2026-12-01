@@ -16,13 +16,17 @@ Only at the very end, when you're sure, does it clean up the old data. It asks y
 | --- | --- | --- |
 | `scan` | Reads your code and lists everything a model change will touch. | Works |
 | `plan` | Tells you the cost, the time, and any problems waiting for you. | Not built yet |
-| `start` | Sets up its own separate area in your database. | Not built yet |
-| `backfill` | Copies your data to the new model. Safe to stop and restart. | Not built yet |
+| `start` | Sets up its own separate area in your database. | Works |
+| `backfill` | Copies your data to the new model. Safe to stop and restart. | Works (library only, no command yet) |
 | `catchup` and `watch` | Picks up anything that changed while it was copying. | Not built yet |
 | `shadow` | Compares old and new search results. | Not built yet |
 | `index` | Builds the new search index without blocking your app. | Not built yet |
 | `switch` and `rollback` | Records the switch, or goes back. | Not built yet |
 | `finalize` | Removes the old data. Needs `--confirm`. | Not built yet |
+
+## What a crash costs
+
+If the program dies mid-copy, nothing is lost or doubled in your database, and the next run picks up where it stopped. The only waste is the one batch that was being paid for at that moment. Smaller batches mean a smaller loss. This is tested: the copy was interrupted 20 times and ended with exactly the same data as one clean run.
 
 ## The rules it follows
 

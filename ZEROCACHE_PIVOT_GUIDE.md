@@ -101,7 +101,7 @@ Confidence tags: **[Certain]** verified in code or primary docs, **[Likely]** st
 ### 4.2 Requirements
 
 - **R1 Zero downtime:** reads and writes keep working the whole time. The old column serves until the app flips.
-- **R2 Resumable:** `kill -9` at any point; rerun continues; no page is lost or double-written.
+- **R2 Resumable:** `kill -9` at any point; rerun continues; no row is lost or written twice. A crash between the provider's reply and the database commit loses at most that one page of paid work, so billing is bounded by rows plus one page per crash, not exactly once. A smaller `batch_size` shrinks that loss.
 - **R3 Rate-limit safe:** token bucket + honor `Retry-After` on 429.
 - **R4 Safe switch (replaces "consistent cutover"):** completeness gates are enforced by ZeroCache; the app-side flip is the app's deploy, and `scan` lists every site it touches.
 - **R5 Reversible:** rollback is a revert of the app config. The old column is untouched until `finalize`.

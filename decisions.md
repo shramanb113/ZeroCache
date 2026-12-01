@@ -171,3 +171,7 @@ Full plan: `ZEROCACHE_PIVOT_GUIDE.md`. Settled by design review with the user; t
 **Stop rule:** fewer than 2 substantive replies from the first 10 DMs means pause M2 and reassess.
 
 **Still open:** `finalize` fold-back mechanics (design pass at start of M3); whether enough YC targets have public pgvector repos (M0 sweep).
+
+## 2026-12-01: M1 backfill billing is bounded, not exactly-once
+
+The guide first said the cache would stop a resumed backfill from billing twice. With the cache dropped (see the pivot entry), that guarantee is gone. What holds instead: each page of rows is written to the side table together with the checkpoint in one transaction, rows already in the side table are skipped on rerun, and identical texts on one page are sent to the provider once. A crash after the provider replies but before the commit loses that one page of paid work, so total billing is at most rows plus one page per crash. Tested with 20 forced interruptions against a real pgvector Postgres, which ended identical to a clean run. A cross-run text cache can close the gap later if real runs show it matters.

@@ -8,4 +8,10 @@ pub enum MigrateError {
     NotFound(String),
     #[error("unsupported id column type: {0}")]
     UnsupportedIdType(String),
+    #[error("provider failed: {0}")]
+    Provider(String),
+    #[error("provider returned {got} vectors for {expected} texts")]
+    CountMismatch { expected: usize, got: usize },
+    #[error("provider returned a vector of {got} dimensions, expected {expected}")]
+    DimMismatch { expected: usize, got: usize },
 }

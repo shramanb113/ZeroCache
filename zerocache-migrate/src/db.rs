@@ -60,4 +60,46 @@ impl Db {
             .ok_or_else(|| MigrateError::NotFound(format!("migration {id}")))?;
         Ok(row.get(0))
     }
+
+    pub async fn side_row_count(&self, side_table: &str) -> Result<i64, MigrateError> {
+        let sql = format!(
+            "select count(*) from zerocache.\"{}\"",
+            side_table.replace('"', "")
+        );
+        Ok(sqlx::query(&sql).fetch_one(&self.pool).await?.get(0))
+    }
+
+    pub async fn side_models(&self, side_table: &str) -> Result<Vec<String>, MigrateError> {
+        let sql = format!(
+            "select distinct model from zerocache.\"{}\" order by 1",
+            side_table.replace('"', "")
+        );
+        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        Ok(rows.iter().map(|r| r.get::<String, _>(0)).collect())
+    }
+
+    pub async fn checkpoint(&self, id: i64) -> Result<Option<String>, MigrateError> {
+        let row = sqlx::query("select checkpoint_id from zerocache.migrations where id = $1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(row.get(0))
+    }
+
+    pub async fn dump(&self, sql: &str) -> Result<Vec<String>, MigrateError> {
+        let rows = sqlx::query(sql).fetch_all(&self.pool).await?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                (0..r.len())
+                    .map(|i| {
+                        r.try_get::<String, _>(i)
+                            .or_else(|_| r.try_get::<i64, _>(i).map(|v| v.to_string()))
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect())
+    }
 }
