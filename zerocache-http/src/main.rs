@@ -88,6 +88,23 @@ async fn main() {
                     completion_vector_store =
                         Some(Arc::clone(&sled) as Arc<dyn zerocache_ports::CompletionVectorStore>);
                 }
+                if config.ttl.is_some() {
+                    let sweeper = Arc::clone(&sled);
+                    tokio::spawn(async move {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+                        loop {
+                            tick.tick().await;
+                            let store = Arc::clone(&sweeper);
+                            match tokio::task::spawn_blocking(move || store.purge_expired()).await {
+                                Ok(Ok(n)) if n > 0 => {
+                                    tracing::info!(removed = n, "purged expired cache entries")
+                                }
+                                Ok(Err(e)) => tracing::warn!("expiry sweep failed: {e}"),
+                                _ => {}
+                            }
+                        }
+                    });
+                }
                 (
                     Arc::clone(&sled) as Arc<dyn EmbeddingStore>,
                     sled as Arc<dyn CompletionStore>,
@@ -308,6 +325,11 @@ async fn main() {
         .route("/dashboard", get(dashboard::index))
         .route("/dashboard/", get(dashboard::index))
         .route("/dashboard/*path", get(dashboard::asset))
+        .layer(axum::extract::DefaultBodyLimit::max(config.max_body_bytes))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state),
+            track_http,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
@@ -428,7 +450,24 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
         .get(axum::http::header::AUTHORIZATION)?
         .to_str()
         .ok()?;
-    value.strip_prefix("Bearer ").map(|s| s.to_string())
+    let (scheme, rest) = value.split_once(' ')?;
+    let key = rest.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !key.is_empty()).then(|| key.to_string())
+}
+
+/// The most inputs one embeddings request may carry, matching OpenAI's own limit.
+const MAX_INPUTS: usize = 2048;
+
+fn inputs_within_limit(n: usize) -> Result<(), (StatusCode, Json<ErrorResponse>)> {
+    if n > MAX_INPUTS {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: format!("too many inputs: {n} (the limit is {MAX_INPUTS} per request)"),
+            }),
+        ));
+    }
+    Ok(())
 }
 
 /// Axum's default `Json<T>` extractor rejection is plain text, not this
@@ -440,6 +479,17 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
 /// (400 for invalid JSON syntax, 422 for valid JSON that doesn't match the
 /// target shape, etc.) and message axum already computed correctly --
 /// only the response envelope changes.
+/// What the caller sees for a failed upstream call: a rejected key, a rate
+/// limit or a bad request keep their meaning, anything else is a gateway error.
+fn provider_status(e: &zerocache_ports::ProviderError) -> StatusCode {
+    match e.status_hint() {
+        Some(401 | 403) => StatusCode::UNAUTHORIZED,
+        Some(429) => StatusCode::TOO_MANY_REQUESTS,
+        Some(400 | 404 | 422) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::BAD_GATEWAY,
+    }
+}
+
 fn json_rejection_to_error_response(rejection: JsonRejection) -> (StatusCode, Json<ErrorResponse>) {
     (
         rejection.status(),
@@ -483,6 +533,7 @@ async fn embeddings_handler(
 
     let owner_id = derive_owner_id(&api_key);
     let model = request.model;
+    inputs_within_limit(request.input.len())?;
     let texts = request.input;
 
     let embed_request = EmbedRequest {
@@ -498,7 +549,7 @@ async fn embeddings_handler(
 
     let (vectors, stats) = result.map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -585,6 +636,7 @@ async fn delete_handler(
 
     let owner_id = derive_owner_id(&api_key);
     let model = request.model;
+    inputs_within_limit(request.input.len())?;
     let texts = request.input;
 
     let delete_request = DeleteRequest {
@@ -597,7 +649,7 @@ async fn delete_handler(
 
     let deleted = delete_batch(&state, delete_request).await.map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -666,7 +718,7 @@ async fn image_embeddings_handler(
 
     let (vectors, stats) = result.map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -773,7 +825,7 @@ async fn delete_image_handler(
         .await
         .map_err(|err| {
             let status = match &err {
-                AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+                AppError::Provider(p) => provider_status(p),
                 AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (
@@ -878,7 +930,7 @@ async fn chat_completions_handler(
         .await
         .map_err(|err| {
             let status = match &err {
-                AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+                AppError::Provider(p) => provider_status(p),
                 AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (
@@ -908,7 +960,7 @@ async fn chat_completions_handler(
     .await
     .map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -1018,7 +1070,7 @@ async fn delete_chat_completions_handler(
     .await
     .map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -1174,7 +1226,7 @@ async fn messages_handler(
     .await
     .map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -1275,7 +1327,7 @@ async fn delete_messages_handler(
     .await
     .map_err(|err| {
         let status = match &err {
-            AppError::Provider(_) => StatusCode::BAD_GATEWAY,
+            AppError::Provider(p) => provider_status(p),
             AppError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
@@ -1396,7 +1448,39 @@ fn streaming_response(outcome: completion::StreamingOutcome) -> Response {
     }
 }
 
+async fn track_http(
+    State(state): State<Arc<AppState>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| "unmatched".to_string());
+    let method = req.method().to_string();
+    let started = std::time::Instant::now();
+    let response = next.run(req).await;
+    state.metrics.record_http(
+        &route,
+        &method,
+        response.status().as_u16(),
+        started.elapsed().as_secs_f64(),
+    );
+    response
+}
+
 async fn metrics_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let len = |n: usize| n;
+    state.metrics.set_in_flight(
+        len(state.in_flight.lock().map(|m| m.len()).unwrap_or(0)),
+        len(state.image_in_flight.lock().map(|m| m.len()).unwrap_or(0)),
+        len(state
+            .completion_in_flight
+            .lock()
+            .map(|m| m.len())
+            .unwrap_or(0)),
+    );
     (
         [(
             axum::http::header::CONTENT_TYPE,
@@ -1803,5 +1887,81 @@ mod tests {
             store.0.lock().unwrap().is_empty(),
             "the passthrough path stores nothing"
         );
+    }
+}
+
+#[cfg(test)]
+mod provider_status_tests {
+    use super::provider_status;
+    use axum::http::StatusCode;
+    use zerocache_ports::ProviderError;
+
+    fn e(code: &str) -> ProviderError {
+        ProviderError(format!("HTTP status client error ({code}) for url (u)"))
+    }
+
+    #[test]
+    fn upstream_statuses_keep_their_meaning() {
+        assert_eq!(
+            provider_status(&e("401 Unauthorized")),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            provider_status(&e("403 Forbidden")),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            provider_status(&e("429 Too Many Requests")),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            provider_status(&e("400 Bad Request")),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            provider_status(&e("503 Service Unavailable")),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            provider_status(&ProviderError("timeout".into())),
+            StatusCode::BAD_GATEWAY
+        );
+    }
+}
+
+#[cfg(test)]
+mod request_limits_tests {
+    use super::*;
+
+    fn auth(v: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::AUTHORIZATION, v.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn the_bearer_scheme_is_case_insensitive_and_a_key_is_required() {
+        assert_eq!(
+            extract_bearer_token(&auth("Bearer k1")).as_deref(),
+            Some("k1")
+        );
+        assert_eq!(
+            extract_bearer_token(&auth("bearer k1")).as_deref(),
+            Some("k1")
+        );
+        assert_eq!(
+            extract_bearer_token(&auth("BEARER  k1 ")).as_deref(),
+            Some("k1")
+        );
+        assert_eq!(extract_bearer_token(&auth("Bearer ")), None);
+        assert_eq!(extract_bearer_token(&auth("Bearer    ")), None);
+        assert_eq!(extract_bearer_token(&auth("Basic abc")), None);
+    }
+
+    #[test]
+    fn too_many_inputs_are_refused_before_any_provider_work() {
+        let texts: Vec<String> = (0..MAX_INPUTS + 1).map(|i| i.to_string()).collect();
+        assert!(inputs_within_limit(texts.len()).is_err());
+        assert!(inputs_within_limit(MAX_INPUTS).is_ok());
     }
 }

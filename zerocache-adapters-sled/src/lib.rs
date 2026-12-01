@@ -34,6 +34,36 @@ impl SledStore {
     }
 }
 
+impl SledStore {
+    /// Removes every embedding and completion entry past its expiry, and any
+    /// entry too short to be valid. Returns how many were removed. Expired
+    /// entries are otherwise only dropped when read, so without this a
+    /// write-once key would sit on disk forever.
+    pub fn purge_expired(&self) -> Result<usize, StoreError> {
+        let now = SystemTime::now();
+        let mut removed = 0;
+        for tree in [&*self.db, &self.completions] {
+            for item in tree.iter() {
+                let (key, value) = item.map_err(|e| StoreError(e.to_string()))?;
+                let stale = match decode_blob(&value) {
+                    Some((Some(at), _)) => now > at,
+                    Some((None, _)) => false,
+                    None => true,
+                };
+                if stale
+                    && tree
+                        .compare_and_swap(&key, Some(value), None::<Vec<u8>>)
+                        .map_err(|e| StoreError(e.to_string()))?
+                        .is_ok()
+                {
+                    removed += 1;
+                }
+            }
+        }
+        Ok(removed)
+    }
+}
+
 impl EmbeddingStore for SledStore {
     fn get(&self, key: &CacheKey) -> Result<Option<Vec<f32>>, StoreError> {
         let raw = self
@@ -42,14 +72,17 @@ impl EmbeddingStore for SledStore {
             .map_err(|e| StoreError(e.to_string()))?;
 
         let Some(bytes) = raw else { return Ok(None) };
-        let (expires_at, vector) = decode(&bytes);
+        let Some((expires_at, vector)) = decode(&bytes) else {
+            return Ok(None);
+        };
 
         if let Some(expires_at) = expires_at {
             if SystemTime::now() > expires_at {
-                // Lazily remove the expired entry; a failure to remove it
-                // isn't fatal to this read, it just means it'll be checked
-                // (and removed) again next time it's read.
-                let _ = self.db.remove(key.as_bytes());
+                // Remove only if the entry is still the expired one we read,
+                // so a fresh value written in between is never deleted.
+                let _ = self
+                    .db
+                    .compare_and_swap(key.as_bytes(), Some(bytes), None::<Vec<u8>>);
                 return Ok(None);
             }
         }
@@ -81,11 +114,15 @@ impl CompletionStore for SledStore {
             .map_err(|e| StoreError(e.to_string()))?;
 
         let Some(bytes) = raw else { return Ok(None) };
-        let (expires_at, blob) = decode_blob(&bytes);
+        let Some((expires_at, blob)) = decode_blob(&bytes) else {
+            return Ok(None);
+        };
 
         if let Some(expires_at) = expires_at {
             if SystemTime::now() > expires_at {
-                let _ = self.completions.remove(key.as_bytes());
+                let _ =
+                    self.completions
+                        .compare_and_swap(key.as_bytes(), Some(bytes), None::<Vec<u8>>);
                 return Ok(None);
             }
         }
@@ -238,12 +275,8 @@ fn encode(expires_at: Option<SystemTime>, vector: &[f32]) -> Vec<u8> {
     out
 }
 
-fn decode(bytes: &[u8]) -> (Option<SystemTime>, Vec<f32>) {
-    let expires_at_secs = u64::from_le_bytes(
-        bytes[0..8]
-            .try_into()
-            .expect("stored value always has an 8-byte expiry prefix"),
-    );
+fn decode(bytes: &[u8]) -> Option<(Option<SystemTime>, Vec<f32>)> {
+    let expires_at_secs = u64::from_le_bytes(bytes.get(0..8)?.try_into().ok()?);
     let expires_at = if expires_at_secs == 0 {
         None
     } else {
@@ -252,10 +285,10 @@ fn decode(bytes: &[u8]) -> (Option<SystemTime>, Vec<f32>) {
 
     let vector = bytes[8..]
         .chunks_exact(4)
-        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
 
-    (expires_at, vector)
+    Some((expires_at, vector))
 }
 
 // Same 8-byte little-endian expiry prefix as `encode`/`decode` above (0 =
@@ -276,19 +309,15 @@ fn encode_blob(expires_at: Option<SystemTime>, blob: &[u8]) -> Vec<u8> {
     out
 }
 
-fn decode_blob(bytes: &[u8]) -> (Option<SystemTime>, Vec<u8>) {
-    let expires_at_secs = u64::from_le_bytes(
-        bytes[0..8]
-            .try_into()
-            .expect("stored value always has an 8-byte expiry prefix"),
-    );
+fn decode_blob(bytes: &[u8]) -> Option<(Option<SystemTime>, Vec<u8>)> {
+    let expires_at_secs = u64::from_le_bytes(bytes.get(0..8)?.try_into().ok()?);
     let expires_at = if expires_at_secs == 0 {
         None
     } else {
         Some(SystemTime::UNIX_EPOCH + Duration::from_secs(expires_at_secs))
     };
 
-    (expires_at, bytes[8..].to_vec())
+    Some((expires_at, bytes[8..].to_vec()))
 }
 
 #[cfg(test)]
@@ -311,6 +340,52 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
+    }
+
+    #[test]
+    fn a_truncated_stored_value_reads_as_a_miss_instead_of_panicking() {
+        let dir = temp_dir();
+        let store = SledStore::open(&dir, None).unwrap();
+        let key = CacheKey::derive([1u8; 32], "openai", "s", "m", "v1", "x");
+        store.db.insert(key.as_bytes(), vec![1u8, 2, 3]).unwrap();
+        store.completions.insert(key.as_bytes(), vec![9u8]).unwrap();
+
+        assert_eq!(EmbeddingStore::get(&store, &key).unwrap(), None);
+        assert_eq!(CompletionStore::get(&store, &key).unwrap(), None);
+
+        drop(store);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn purge_expired_removes_only_entries_past_their_time() {
+        let dir = temp_dir();
+        let store = SledStore::open(&dir, Some(Duration::from_secs(3600))).unwrap();
+        let live = CacheKey::derive([1u8; 32], "openai", "s", "m", "v1", "live");
+        let dead = CacheKey::derive([1u8; 32], "openai", "s", "m", "v1", "dead");
+        EmbeddingStore::put(&store, live, vec![1.0]).unwrap();
+        store
+            .db
+            .insert(
+                dead.as_bytes(),
+                encode(Some(SystemTime::now() - Duration::from_secs(10)), &[2.0]),
+            )
+            .unwrap();
+        store
+            .completions
+            .insert(
+                dead.as_bytes(),
+                encode_blob(Some(SystemTime::now() - Duration::from_secs(10)), b"x"),
+            )
+            .unwrap();
+
+        assert_eq!(store.purge_expired().unwrap(), 2);
+        assert!(store.db.get(dead.as_bytes()).unwrap().is_none());
+        assert!(store.completions.get(dead.as_bytes()).unwrap().is_none());
+        assert_eq!(EmbeddingStore::get(&store, &live).unwrap(), Some(vec![1.0]));
+
+        drop(store);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

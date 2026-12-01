@@ -13,9 +13,12 @@ use zerocache_ports::{
 
 /// Same conservative, unmeasured ceiling as every other provider adapter.
 const PROVIDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-/// Same retry budget as every other provider adapter (5xx / 408 / 429 /
-/// connection errors only, via `reqwest-retry`'s default strategy).
-const MAX_RETRIES: u32 = 3;
+
+// Retries cover 5xx / 408 / 429 / connection errors only, via
+// `reqwest-retry`'s default strategy. A whole non-streaming generation can run for minutes and a retried one is
+// billed again, so messages calls get a longer deadline and one retry.
+const COMPLETION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+const COMPLETION_RETRIES: u32 = 1;
 /// Sent when the caller supplied no `anthropic-version` header. Anthropic
 /// treats the header as optional but recommends always sending one.
 pub const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -35,10 +38,10 @@ pub struct AnthropicMessagesProvider {
 impl AnthropicMessagesProvider {
     pub fn new(base_url: impl Into<String>) -> Self {
         let inner = reqwest::Client::builder()
-            .timeout(PROVIDER_TIMEOUT)
+            .timeout(COMPLETION_TIMEOUT)
             .build()
             .expect("reqwest client with a timeout is always constructible");
-        let retry_policy = ExponentialBackoff::builder().build_with_max_retries(MAX_RETRIES);
+        let retry_policy = ExponentialBackoff::builder().build_with_max_retries(COMPLETION_RETRIES);
         Self {
             client: ClientBuilder::new(inner)
                 .with(RetryTransientMiddleware::new_with_policy(retry_policy))
@@ -361,7 +364,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(resp.status, 503);
-        assert_eq!(mock.hits_async().await, (MAX_RETRIES + 1) as usize);
+        assert_eq!(mock.hits_async().await, (COMPLETION_RETRIES + 1) as usize);
     }
 
     #[test]

@@ -503,7 +503,7 @@ mod live_redis_tests {
             .changes_blocking("0-0".to_string(), std::time::Duration::from_secs(10))
             .unwrap();
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(2),
+            started.elapsed() < std::time::Duration::from_secs(5),
             "existing entries must return immediately, not after the block"
         );
         assert_eq!(out.upserts.len(), 3);

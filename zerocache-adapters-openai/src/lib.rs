@@ -33,6 +33,12 @@ const PROVIDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30)
 // PROVIDER_TIMEOUT are: no verified per-provider number to tune to.
 const MAX_RETRIES: u32 = 3;
 
+// A whole non-streaming generation can legitimately run for minutes, and a
+// retried generation is billed again, so chat calls get a longer deadline and
+// one retry instead of the embedding defaults.
+const COMPLETION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+const COMPLETION_RETRIES: u32 = 1;
+
 pub struct OpenAiProvider {
     client: reqwest_middleware::ClientWithMiddleware,
     base_url: String,
@@ -170,10 +176,10 @@ impl OpenAiWireChatProvider {
     /// `/chat/completions`, already run through `normalize_chat_url`.
     pub fn new(url_prefix: impl Into<String>) -> Self {
         let inner = reqwest::Client::builder()
-            .timeout(PROVIDER_TIMEOUT)
+            .timeout(COMPLETION_TIMEOUT)
             .build()
             .expect("reqwest client with a timeout is always constructible");
-        let retry_policy = ExponentialBackoff::builder().build_with_max_retries(MAX_RETRIES);
+        let retry_policy = ExponentialBackoff::builder().build_with_max_retries(COMPLETION_RETRIES);
         Self {
             client: ClientBuilder::new(inner)
                 .with(RetryTransientMiddleware::new_with_policy(retry_policy))
@@ -610,7 +616,7 @@ mod tests {
         );
         assert_eq!(
             mock.hits_async().await,
-            (MAX_RETRIES + 1) as usize,
+            (COMPLETION_RETRIES + 1) as usize,
             "1 initial attempt + MAX_RETRIES retries"
         );
     }

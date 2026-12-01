@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::future::{FutureExt, Shared};
-use prometheus::{Encoder, IntCounterVec, Opts, Registry, TextEncoder};
+use prometheus::{
+    Encoder, HistogramOpts, HistogramVec, IntCounterVec, IntGaugeVec, Opts, Registry, TextEncoder,
+};
 use tracing::Instrument;
 
 use zerocache_core::{canonicalize_text, normalize_text, reconcile, CacheKey};
@@ -82,7 +84,7 @@ where
     tokio::time::timeout(timeout, tokio::task::spawn_blocking(task))
         .await
         .map_err(|_| AppError::Store(StoreError("store operation timed out".into())))?
-        .expect("store task panicked")
+        .unwrap_or_else(|_| Err(AppError::Store(StoreError("store task panicked".into()))))
 }
 
 pub struct AppState {
@@ -175,6 +177,9 @@ pub struct Metrics {
     cross_replica_coalesced: IntCounterVec,
     #[cfg_attr(not(feature = "semantic"), allow(dead_code))]
     semantic_index_events_applied: IntCounterVec,
+    http_requests: IntCounterVec,
+    http_latency: HistogramVec,
+    in_flight: IntGaugeVec,
 }
 
 impl Metrics {
@@ -264,6 +269,34 @@ impl Metrics {
         )
         .expect("metric name/help/labels are hardcoded and valid");
 
+        let http_requests = IntCounterVec::new(
+            Opts::new(
+                "zerocache_http_requests_total",
+                "HTTP requests handled, by route pattern, method and status",
+            ),
+            &["route", "method", "status"],
+        )
+        .expect("metric name/help/labels are hardcoded and valid");
+        let http_latency = HistogramVec::new(
+            HistogramOpts::new(
+                "zerocache_http_request_duration_seconds",
+                "HTTP request latency by route pattern",
+            )
+            .buckets(vec![
+                0.001, 0.005, 0.025, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 120.0,
+            ]),
+            &["route"],
+        )
+        .expect("metric name/help/labels are hardcoded and valid");
+        let in_flight = IntGaugeVec::new(
+            Opts::new(
+                "zerocache_in_flight_fetches",
+                "Provider fetches currently shared by concurrent requests, by kind",
+            ),
+            &["kind"],
+        )
+        .expect("metric name/help/labels are hardcoded and valid");
+
         for collector in [
             &hits,
             &misses,
@@ -280,6 +313,15 @@ impl Metrics {
                 .register(Box::new(collector.clone()))
                 .expect("registering a metric once on a fresh registry cannot fail");
         }
+        registry
+            .register(Box::new(http_requests.clone()))
+            .expect("registering a metric once on a fresh registry cannot fail");
+        registry
+            .register(Box::new(http_latency.clone()))
+            .expect("registering a metric once on a fresh registry cannot fail");
+        registry
+            .register(Box::new(in_flight.clone()))
+            .expect("registering a metric once on a fresh registry cannot fail");
 
         Self {
             registry,
@@ -293,6 +335,24 @@ impl Metrics {
             completion_completion_tokens_saved,
             cross_replica_coalesced,
             semantic_index_events_applied,
+            http_requests,
+            http_latency,
+            in_flight,
+        }
+    }
+
+    pub fn record_http(&self, route: &str, method: &str, status: u16, seconds: f64) {
+        self.http_requests
+            .with_label_values(&[route, method, &status.to_string()])
+            .inc();
+        self.http_latency
+            .with_label_values(&[route])
+            .observe(seconds);
+    }
+
+    pub fn set_in_flight(&self, text: usize, image: usize, completion: usize) {
+        for (kind, n) in [("text", text), ("image", image), ("completion", completion)] {
+            self.in_flight.with_label_values(&[kind]).set(n as i64);
         }
     }
 
@@ -848,7 +908,7 @@ async fn fetch_coalesced(
     let mut own_claim: Option<SharedFetch> = None;
 
     {
-        let mut in_flight = state.in_flight.lock().expect("in_flight mutex poisoned");
+        let mut in_flight = state.in_flight.lock().unwrap_or_else(|e| e.into_inner());
 
         for (key, text) in unique_keys.iter().zip(unique_texts) {
             if let Some(existing) = in_flight.get(key) {
@@ -1051,7 +1111,7 @@ async fn fetch_image_coalesced(
         let mut image_in_flight = state
             .image_in_flight
             .lock()
-            .expect("image_in_flight mutex poisoned");
+            .unwrap_or_else(|e| e.into_inner());
 
         for (key, image) in unique_keys.iter().zip(unique_images) {
             if let Some(existing) = image_in_flight.get(key) {
@@ -2387,16 +2447,15 @@ mod tests {
     }
 
     #[tokio::test]
-    #[should_panic(expected = "store task panicked")]
-    async fn run_store_task_propagates_a_panic_rather_than_reporting_it_as_a_timeout() {
-        // A generous timeout, so if this test ever fails by reporting a
-        // timeout instead of panicking, that's a real regression -- the
-        // panic resolves almost instantly, long before the timeout could
-        // fire on its own.
-        let _: Result<(), AppError> = run_store_task_with_timeout(Duration::from_secs(30), || {
+    async fn run_store_task_reports_a_panic_as_a_store_error_not_a_timeout() {
+        let out: Result<(), AppError> = run_store_task_with_timeout(Duration::from_secs(30), || {
             panic!("simulated store task panic");
         })
         .await;
+        match out {
+            Err(AppError::Store(e)) => assert!(e.0.contains("panicked"), "{}", e.0),
+            other => panic!("expected a store error, got {other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -2978,5 +3037,30 @@ mod tests {
         assert_eq!(stats.provider_prompt_tokens, 10);
         let key = CacheKey::derive(OWNER_A, "openai", "mock-scope", "m", "mock-v1", "fresh");
         assert_eq!(state.store.get(&key).unwrap(), Some(vec![9.0]));
+    }
+}
+
+#[cfg(test)]
+mod http_metrics_tests {
+    use super::Metrics;
+
+    #[test]
+    fn requests_and_latency_show_up_in_the_scrape() {
+        let m = Metrics::new();
+        m.record_http("/:provider/v1/embeddings", "POST", 200, 0.02);
+        m.record_http("/:provider/v1/embeddings", "POST", 429, 0.5);
+        m.set_in_flight(3, 0, 1);
+        let out = m.encode();
+        assert!(out.contains(
+            r#"zerocache_http_requests_total{method="POST",route="/:provider/v1/embeddings",status="429"} 1"#
+        ), "{out}");
+        assert!(
+            out.contains("zerocache_http_request_duration_seconds_bucket"),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"zerocache_in_flight_fetches{kind="text"} 3"#),
+            "{out}"
+        );
     }
 }

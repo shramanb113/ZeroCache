@@ -20,9 +20,31 @@ impl std::error::Error for StoreError {}
 #[derive(Debug, Clone)]
 pub struct ProviderError(pub String);
 
+impl ProviderError {
+    /// The upstream HTTP status, when the error came from a non-2xx reply.
+    pub fn status_hint(&self) -> Option<u16> {
+        let start = self.0.find("status ")? + 7;
+        let open = self.0[start..].find('(')? + start + 1;
+        let digits: String = self.0[open..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        digits.parse().ok().filter(|s| (400..600).contains(s))
+    }
+
+    /// The message with the upstream URL removed, since a URL can carry a
+    /// project id, a resource host or a token.
+    pub fn public_message(&self) -> String {
+        match self.0.find(" for url (") {
+            Some(i) => self.0[..i].to_string(),
+            None => self.0.clone(),
+        }
+    }
+}
+
 impl fmt::Display for ProviderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "provider error: {}", self.0)
+        write!(f, "provider error: {}", self.public_message())
     }
 }
 
@@ -544,5 +566,36 @@ mod tests {
         let h = MessageHeaders::default();
         assert!(h.anthropic_version.is_none());
         assert!(h.anthropic_beta.is_none());
+    }
+}
+
+#[cfg(test)]
+mod provider_error_tests {
+    use super::ProviderError;
+
+    const E401: &str = "HTTP status client error (401 Unauthorized) for url (https://x.example/v1/embeddings?key=abc)";
+
+    #[test]
+    fn the_upstream_status_is_read_from_a_reqwest_message() {
+        assert_eq!(ProviderError(E401.into()).status_hint(), Some(401));
+        assert_eq!(
+            ProviderError("HTTP status server error (503 Service Unavailable) for url (u)".into())
+                .status_hint(),
+            Some(503)
+        );
+        assert_eq!(
+            ProviderError("connection refused".into()).status_hint(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_url_never_reaches_a_caller() {
+        let shown = ProviderError(E401.into()).to_string();
+        assert!(
+            !shown.contains("abc") && !shown.contains("https://"),
+            "{shown}"
+        );
+        assert!(shown.contains("401"));
     }
 }

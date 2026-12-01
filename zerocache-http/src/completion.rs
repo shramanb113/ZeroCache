@@ -403,7 +403,7 @@ async fn fetch_completion_coalesced(
         let mut in_flight = state
             .completion_in_flight
             .lock()
-            .expect("completion_in_flight mutex poisoned");
+            .unwrap_or_else(|e| e.into_inner());
 
         if let Some(existing) = in_flight.get(&key) {
             Claim::Piggyback(existing.clone())
@@ -497,7 +497,7 @@ async fn fetch_completion_coalesced(
             state
                 .completion_in_flight
                 .lock()
-                .expect("completion_in_flight mutex poisoned")
+                .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
             let (response, coalesced) = result.map_err(AppError::Provider)?;
             Ok(((*response).clone(), coalesced))
@@ -813,7 +813,7 @@ async fn fetch_completion_coalesced_streaming(
         let mut in_flight = state
             .completion_in_flight
             .lock()
-            .expect("completion_in_flight mutex poisoned");
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = in_flight.get(&key) {
             LocalClaim::Piggyback(existing.clone())
         } else {
@@ -884,7 +884,7 @@ async fn fetch_completion_coalesced_streaming(
             state
                 .completion_in_flight
                 .lock()
-                .expect("completion_in_flight mutex poisoned")
+                .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
             let _ = oneshot_tx.send(Ok((Arc::clone(&resp), Coalesced::FromPeer)));
             spawn_complete(&state.coordinator, key).await;
@@ -921,7 +921,7 @@ async fn fetch_completion_coalesced_streaming(
             state
                 .completion_in_flight
                 .lock()
-                .expect("completion_in_flight mutex poisoned")
+                .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
             let _ = oneshot_tx.send(Err(e.clone()));
             spawn_complete(&state.coordinator, key).await;
@@ -949,7 +949,7 @@ async fn fetch_completion_coalesced_streaming(
         state
             .completion_in_flight
             .lock()
-            .expect("completion_in_flight mutex poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&key);
         // Hand the real non-2xx response to any in-process piggybacker (as a
         // `Filled` fallback) so it forwards the same status/body the claimer
@@ -1146,7 +1146,7 @@ fn spawn_tee(
                 state
                     .completion_in_flight
                     .lock()
-                    .expect("completion_in_flight mutex poisoned")
+                    .unwrap_or_else(|e| e.into_inner())
                     .remove(&key);
                 let _ =
                     completion_oneshot.send(Ok((Arc::new(assembled_response), Coalesced::Local)));
@@ -1164,7 +1164,7 @@ fn spawn_tee(
                 state
                     .completion_in_flight
                     .lock()
-                    .expect("completion_in_flight mutex poisoned")
+                    .unwrap_or_else(|e| e.into_inner())
                     .remove(&key);
                 let _ = completion_oneshot.send(Err(ProviderError(format!(
                     "streamed completion not cached: {reason}"

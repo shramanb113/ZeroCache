@@ -7,7 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zerocache_core::CacheKey;
 use zerocache_ports::{CoalescingCoordinator, FollowSignal, Role, StoreError};
 
-const LOCK_TTL: Duration = Duration::from_secs(60);
+// Longer than the slowest retried generation, so a live leader never loses its lock.
+const LOCK_TTL: Duration = Duration::from_secs(300);
 const LOCK_PREFIX: &[u8] = b"zerocache:coalesce:lock:";
 const DONE_PREFIX: &[u8] = b"zerocache:coalesce:done:";
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
@@ -213,7 +214,7 @@ impl RedisCoordinator {
     /// Get-or-create this key's slot, sweeping entries no `follow` has touched
     /// in `SLOT_TTL`.
     fn slot_for(&self, key: &CacheKey) -> Arc<KeySlot> {
-        let mut map = self.slots.lock().unwrap();
+        let mut map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         map.retain(|_, s| now.duration_since(*s.last_used.lock().unwrap()) < SLOT_TTL);
         let slot = Arc::clone(map.entry(*key).or_insert_with(|| Arc::new(KeySlot::new())));

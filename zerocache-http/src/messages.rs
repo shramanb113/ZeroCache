@@ -252,7 +252,7 @@ async fn fetch_messages_coalesced(
         let mut in_flight = state
             .completion_in_flight
             .lock()
-            .expect("completion_in_flight mutex poisoned");
+            .unwrap_or_else(|e| e.into_inner());
 
         if let Some(existing) = in_flight.get(&key) {
             Claim::Piggyback(existing.clone())
@@ -339,7 +339,7 @@ async fn fetch_messages_coalesced(
             state
                 .completion_in_flight
                 .lock()
-                .expect("completion_in_flight mutex poisoned")
+                .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
             let (response, coalesced) = result.map_err(AppError::Provider)?;
             Ok(((*response).clone(), coalesced))

@@ -100,6 +100,8 @@ pub struct Config {
     pub semantic_index_maxlen: usize,
     #[cfg_attr(not(feature = "semantic"), allow(dead_code))]
     pub semantic_poll_ms: u64,
+    /// Largest request body accepted, in bytes (ZEROCACHE_MAX_BODY_BYTES).
+    pub max_body_bytes: usize,
 }
 
 /// Resolves an optional env-var override to a string value, falling back to
@@ -256,6 +258,9 @@ impl Config {
             semantic_poll_ms: parse_semantic_poll_ms(
                 std::env::var("ZEROCACHE_SEMANTIC_POLL_MS").ok().as_deref(),
             ),
+            max_body_bytes: parse_max_body_bytes(
+                std::env::var("ZEROCACHE_MAX_BODY_BYTES").ok().as_deref(),
+            ),
         }
     }
 }
@@ -309,6 +314,21 @@ fn parse_semantic_index_maxlen(raw: Option<&str>) -> usize {
                 DEFAULT_SEMANTIC_INDEX_MAXLEN
             }
         },
+    }
+}
+
+const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+fn parse_max_body_bytes(raw: Option<&str>) -> usize {
+    match raw.map(str::parse::<usize>) {
+        None => DEFAULT_MAX_BODY_BYTES,
+        Some(Ok(n)) if n >= 1024 => n,
+        Some(_) => {
+            eprintln!(
+                "warning: ZEROCACHE_MAX_BODY_BYTES must be a whole number of at least 1024 -- using {DEFAULT_MAX_BODY_BYTES}"
+            );
+            DEFAULT_MAX_BODY_BYTES
+        }
     }
 }
 
@@ -907,6 +927,14 @@ mod tests {
             parse_semantic_index_maxlen(Some("abc")),
             DEFAULT_SEMANTIC_INDEX_MAXLEN
         );
+    }
+
+    #[test]
+    fn max_body_bytes_defaults_and_rejects_nonsense() {
+        assert_eq!(parse_max_body_bytes(None), DEFAULT_MAX_BODY_BYTES);
+        assert_eq!(parse_max_body_bytes(Some("5000000")), 5_000_000);
+        assert_eq!(parse_max_body_bytes(Some("0")), DEFAULT_MAX_BODY_BYTES);
+        assert_eq!(parse_max_body_bytes(Some("lots")), DEFAULT_MAX_BODY_BYTES);
     }
 
     #[test]
