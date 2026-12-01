@@ -64,6 +64,8 @@ static ORM_VECTOR: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid regex")
 });
+static HALFVEC_VARIABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bhalfvec\s*\(\s*[^)\s\d][^)]*\)").expect("valid regex"));
 static DIM_SYMBOL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:\bVector\(\s*|\bdimensions?\s*[:=]\s*|\bdims?\s*=\s*)([A-Z][A-Z0-9_]{2,})\b")
         .expect("valid regex")
@@ -218,6 +220,17 @@ pub fn scan_text(path: &str, content: &str) -> Vec<Finding> {
                     current_fn.clone(),
                 );
             }
+        }
+
+        if HALFVEC_VARIABLE.is_match(line) {
+            push(
+                Kind::VectorColumn,
+                Confidence::Likely,
+                None,
+                Some("halfvec".into()),
+                None,
+                None,
+            );
         }
 
         if let Some(c) = ORM_VECTOR.captures(line) {
@@ -413,6 +426,23 @@ mod tests {
                 .starts_with(|c: char| c.is_ascii_uppercase()));
         }
         assert!(scan_text("a.py", "x = Vector(ctx)").is_empty());
+    }
+
+    #[test]
+    fn halfvec_with_a_variable_dimension_is_still_halfvec() {
+        for line in [
+            "(embedding::halfvec({embedding_dim}))",
+            "return f\"halfvec({self.dim})\"",
+        ] {
+            let fs = scan_text("db.py", line);
+            let h: Vec<_> = fs
+                .iter()
+                .filter(|f| f.ty.as_deref() == Some("halfvec"))
+                .collect();
+            assert_eq!(h.len(), 1, "{line}: {fs:#?}");
+            assert_eq!(h[0].dims, None);
+            assert_eq!(h[0].confidence, Confidence::Likely);
+        }
     }
 
     #[test]
