@@ -133,4 +133,4 @@ Anything that can talk to OpenAI or Claude works the same way, in any language. 
 
 ## License
 
-There's no license file yet, so for now treat the code as all rights reserved.
+MIT. See [LICENSE](./LICENSE). Use it, change it, ship it.

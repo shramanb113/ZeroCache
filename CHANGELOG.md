@@ -2,7 +2,7 @@
 
 ## 0.1.0
 
-First tagged release.
+First tagged release. MIT licensed.
 
 ### The proxy
 
