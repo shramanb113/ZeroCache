@@ -2626,7 +2626,6 @@ mod tests {
                 completion_in_flight: Mutex::new(HashMap::new()),
                 coordinator: Arc::new(crate::coalesce::NoopCoordinator),
                 spend: crate::spend::SpendCap::off(),
-                spend: crate::spend::SpendCap::off(),
                 semantic: Some(SemanticState {
                     embedder,
                     index: Arc::new(SemanticIndex::new()),
@@ -2717,7 +2716,6 @@ mod tests {
                 messages_providers: HashMap::new(),
                 completion_in_flight: Mutex::new(HashMap::new()),
                 coordinator: Arc::new(crate::coalesce::NoopCoordinator),
-                spend: crate::spend::SpendCap::off(),
                 spend: crate::spend::SpendCap::off(),
                 semantic: Some(SemanticState {
                     embedder: Arc::new(ConstEmbedder(AtomicUsize::new(0))),
